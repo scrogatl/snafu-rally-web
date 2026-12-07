@@ -383,7 +383,7 @@ admins still get the board.
 ### 4.10 `supabase/reset.sql`
 
 Drops the six storage policies, `rider_photo_paths(uuid)`, the admin functions, the views (`claim_activity, rider_activity, claims_detail, rider_scores,
-approved_effective, approved_direct`), the tables, every function with its full signature, and the `claim_events`
+approved_effective, approved_direct`), the tables, every function with its full signature, and the `claim_status`
 type, all with `if exists ... cascade`. Comment notes photos in the bucket are not deleted.
 
 ---
@@ -661,7 +661,7 @@ to `/rider` and drops the token.
 serves it at `http://127.0.0.1:54321/functions/v1/rider-photo`. Netlify is not involved.
 
 **`supabase/config.toml`**: Supabase CLI defaults with `project_id = "snafu-rally-web"`,
-`[auth] site_url = "http://localhost:8080"`, `additional_redirect_urls = ["http://localhost:8080/**"]`,
+`[auth] site_url = "http://localhost:8080"`, `additional_redirect_urls = ["http://localhost:8080/**", "http://127.0.0.1:8080/**"]`,
 email sign-in enabled, `[functions.rider-photo] verify_jwt = false`. Local ports: API 54321, Studio 54323, Mailpit 54324.
 
 ---
@@ -696,16 +696,16 @@ Load stubs then the real `supabase/schema.sql`. Helpers switch role with `set ro
 11. rider sees own submission history; photo lookup is for the Edge Function only (history newest
     first with staff flag and reason; `rider_photo_paths` only this rider's paths, refused for anon and
     scorers; anon cannot list storage)
-12. scorers review; only admins change the event setup (`staff_role`; scorers read setup but writes
-    are refused or touch no rows; admin functions refused; scorers still add and decide claims)
-13. admin: edit a combo, reference photos, delete everything (`admin_set_combo` checks and
-    normalizing; `ref_photo` in rider_session and `bonus_ref_photo` in claims_detail; only admins upload
-    to or list `bonus-photos`; `admin_delete_all` phrases and what each deletes or keeps)
-14. admin can hide the score and the results from riders; the database does the hiding (score null,
+12. admin can hide the score and the results from riders; the database does the hiding (score null,
     every status `received`, no reasons, no `counted`, no result words anywhere in the JSON; the
     already-approved refusal does not say approved; scorers cannot change the flags; the leader board
     is refused for anon and non-scorers while scores are hidden, still works for scorers, and comes
     back when only results are hidden)
+13. scorers review; only admins change the event setup (`staff_role`; scorers read setup but writes
+    are refused or touch no rows; admin functions refused; scorers still add and decide claims)
+14. admin: edit a combo, reference photos, delete everything (`admin_set_combo` checks and
+    normalizing; `ref_photo` in rider_session and `bonus_ref_photo` in claims_detail; only admins upload
+    to or list `bonus-photos`; `admin_delete_all` phrases and what each deletes or keeps)
 15. existing scorers become admins when the admin column is first added (and a re-run does not promote
     later scorers)
 16. reset.sql removes everything (then schema.sql reloads cleanly)

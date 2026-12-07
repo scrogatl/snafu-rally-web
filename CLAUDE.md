@@ -62,7 +62,9 @@ npm run serve        # pages at http://localhost:8080
 ```
 Local Supabase: `supabase/config.toml` exists (redirects to localhost:8080). No migrations yet; load the
 schema with `docker exec -i supabase_db_snafu-rally-web psql -U postgres -q < supabase/schema.sql`
-and insert scorer emails by hand. Mail viewer (Mailpit) at :54324, Studio at :54323.
+and insert scorer emails by hand with `is_admin` set for at least one
+(`insert into scorers (email, is_admin) values ('you@example.com', true)`); on a fresh database nobody is
+promoted automatically, so without it nobody can open the admin page. Mail viewer (Mailpit) at :54324, Studio at :54323.
 If migrations become the source of truth, point `tests/schema.test.mjs` at them.
 
 ## Config and hosting
