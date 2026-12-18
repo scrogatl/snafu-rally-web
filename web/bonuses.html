@@ -14,7 +14,7 @@
 <script type="module">
 import { sb, $, esc, fmtTime, errorText, showMessage, setupBanner, currentScorer, renderLogin, navBar, wireSignOut,
          sortableTable, shrinkImage, newId, remember, keep, REF_BUCKET, SCOUT_BUCKET, refPhotoUrl } from './lib.js';
-import { importHtml, wireImport, saveError, openEditor, CODE_RE } from './setup.js';
+import { importHtml, wireImport, saveError, openEditor, CODE_RE, bonusFileName, photoExt, makeZip, saveBlob } from './setup.js';
 setupBanner();
 const app = $('#app');
 
@@ -61,7 +61,9 @@ async function start() {
         <p class="muted">Penalties are bonuses with negative points. A reference photo shows riders and scorers what
           the bonus looks like; scouters send them, or you can add one here.</p>
         <div class="row"><button type="button" data-add="bonus">Add bonus</button>
+          <button type="button" class="secondary" id="dl-zip">Download all reference photos (.zip)</button>
           <label class="check"><input type="checkbox" id="needs-only"> Needs a photo only</label></div>
+        <p class="muted">Downloaded photos are named by bonus code, in lower case (ABCD -&gt; abcd.jpg).</p>
         <div id="bonuses-msg" class="msg" hidden></div>
         <div id="bonuses"></div>
       </div>
@@ -97,6 +99,7 @@ async function start() {
   $('#refresh').addEventListener('click', loadAll);
   $('#show-decided').addEventListener('change', () => { $('#decided').hidden = !$('#show-decided').checked; });
   $('#needs-only').addEventListener('change', drawBonuses);
+  $('#dl-zip').addEventListener('click', downloadZip);
   wireImport($('#import'), loadAll);
   app.addEventListener('click', onClick);
   // New scouter photos arrive while the page is open. Skip while a reason is being typed.
@@ -248,7 +251,8 @@ function photoStatus(b) {
   if (!needsPhoto(b)) return { sort: 0, html: '<span class="muted">not needed</span>' };
   if (b.ref_photo_path) {
     const url = esc(refPhotoUrl(b.ref_photo_path));
-    return { sort: 3, html: `<a href="${url}" target="_blank" rel="noopener"><img class="thumb" src="${url}" alt="Reference photo for ${esc(b.code)}"></a> Approved` };
+    return { sort: 3, html: `<a href="${url}" target="_blank" rel="noopener"><img class="thumb" src="${url}" alt="Reference photo for ${esc(b.code)}"></a> Approved
+      <button type="button" class="link" data-dl="${esc(b.code)}">Download</button>` };
   }
   const n = pending.filter((c) => c.bonus_code === b.code).length;
   return n ? { sort: 2, html: `<span class="badge pending">${n} waiting</span>` } : { sort: 1, html: '<span class="badge denied">Needed</span>' };
@@ -295,6 +299,7 @@ async function onClick(ev) {
   const t = ev.target.closest('button');
   if (!t || !app.contains(t)) return;
   const d = t.dataset;
+  if (d.dl) return downloadOne(bonuses.find((b) => b.code === d.dl), t);
   if (d.approve) return approve(pending.find((c) => c.id === d.approve), t);
   if (d.reject) return reject(pending.find((c) => c.id === d.reject), t);
   if (d.add === 'bonus') return editBonus(null);
@@ -314,6 +319,51 @@ async function onClick(ev) {
     const { error } = await sb.rpc('admin_set_combo', { p_combo: d.delCombo, p_members: [] });
     await loadAll();
     return showMessage($('#combos-msg'), error ? errorText(error) : `Removed combo ${d.delCombo}.`, error ? 'error' : 'ok');
+  }
+}
+
+// ---- Download reference photos, named by bonus code ----
+const fileName = (b) => `${bonusFileName(b.code)}.${photoExt(b.ref_photo_path)}`;
+
+async function downloadOne(b, btn) {
+  btn.disabled = true;
+  const { data, error } = await sb.storage.from(REF_BUCKET).download(b.ref_photo_path);
+  btn.disabled = false;
+  if (error) { showMessage($('#bonuses-msg'), `Could not download the photo for ${b.code}: ${errorText(error)}`, 'error'); return; }
+  saveBlob(data, fileName(b));
+}
+
+async function downloadZip() {
+  const btn = $('#dl-zip');
+  const msg = $('#bonuses-msg');
+  const withPhoto = bonuses.filter((b) => b.ref_photo_path);
+  if (!withPhoto.length) { showMessage(msg, 'No bonus has a reference photo yet.', 'warn'); return; }
+  btn.disabled = true;
+  const files = [];
+  const failed = [];
+  try {
+    for (const [i, b] of withPhoto.entries()) {
+      showMessage(msg, `Downloading photo ${i + 1} of ${withPhoto.length}...`);
+      const { data, error } = await sb.storage.from(REF_BUCKET).download(b.ref_photo_path);
+      if (error) { failed.push(b.code); continue; }
+      files.push({ name: fileName(b), data: new Uint8Array(await data.arrayBuffer()) });
+    }
+    // A list of what is not in the zip, so nothing is silently missing
+    const missing = bonuses.filter((b) => needsPhoto(b) && !b.ref_photo_path);
+    const lines = [
+      ...(missing.length ? ['No reference photo yet:', ...missing.map((b) => `${b.code} ${b.name || ''}`.trim()), ''] : []),
+      ...(failed.length ? ['Could not download:', ...failed, ''] : []),
+    ];
+    if (lines.length) files.push({ name: 'not-included.txt', data: new TextEncoder().encode(lines.join('\r\n')) });
+    saveBlob(makeZip(files), 'reference-photos.zip');
+    const n = files.length - (lines.length ? 1 : 0);
+    showMessage(msg, `Zipped ${n} photo${n === 1 ? '' : 's'}.` +
+      (missing.length ? ` ${missing.length} bonus${missing.length === 1 ? ' has' : 'es have'} no photo yet (listed in not-included.txt).` : '') +
+      (failed.length ? ` Could not download: ${failed.join(', ')}.` : ''), failed.length ? 'warn' : 'ok');
+  } catch (e) {
+    showMessage(msg, errorText(e), 'error');
+  } finally {
+    btn.disabled = false;
   }
 }
 

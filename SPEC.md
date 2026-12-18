@@ -109,7 +109,8 @@ web/index.html             landing
 web/rider.html
 web/scorer.html            claim review (cards / table, claim dialog with reference photo)
 web/activity.html          scorer activity: claim feed, riders last seen, scorer sign-ins
-web/setup.js               shared by admin.html and bonuses.html: CSV import, edit dialog, error wording
+web/setup.js               shared by admin.html and bonuses.html: CSV import, edit dialog, error wording,
+                           photo file names (bonus code) and the zip maker
 web/admin.html             admins only: settings, rider CSV import, riders, scouters, deletes
 web/bonuses.html           admins only: scouter photos to review, bonuses, combos, bonus/combo import (11.4)
 web/scout.html             scouters: bonuses that need a reference photo, send one (11.3)
@@ -637,7 +638,9 @@ accent, ok/warn/err + backgrounds, info-bg). `[hidden] { display:none !important
 `table.data` (dense 0.9rem, sticky header, `td.wrap` for long text, `img.thumb` 44px, `.row-actions`),
 `.th-sort` with `aria-sort` arrows, `tr.attention` (warn background), `.wide` (max-width 1280px),
 `.tiles` / `.tile` (activity counters), `.view-switch`, `h3`, `.history-item` (rider submissions),
-`dialog.editor` (admin edit form), `dialog.compare` + `.compare-photos` (scorer claim dialog), `button.open-claim`.
+`dialog.editor` (admin edit form), `dialog.compare` + `.compare-photos` (scorer claim dialog, also the
+bonuses page review cards), `button.open-claim`, `.bonus-btn.done` (scout page, dimmed), `.review-group` /
+`.review-item` (bonuses page review queue).
 
 ---
 
@@ -743,20 +746,21 @@ Load stubs then the real `supabase/schema.sql`. Helpers switch role with `set ro
   7. scorer: table view is sortable, decides from the row, and is remembered
   8. activity: tiles, claim feed, riders never seen, scorer sign-ins
   9. scorer: signed-out user gets the email login; non-scorer is told so
-  10. admin: CSV import validates, then upserts riders with the sheet column names
+  10. admin: CSV import validates, then upserts riders with the sheet column names (riders on admin.html;
+      bonus import validates and upserts on bonuses.html)
   11. leader board renders scores (no staff links for the public; a signed-in scorer gets them; when
       hidden, an info message and no table)
   12. rider: reference photo shows on tap
   13. scorer: claim dialog shows the submitted and reference photos and decides from there
   14. admin page is for admins only
-  15. admin: edit riders, bonuses with a reference photo, combos; delete all
+  15. admin: edit riders and scouters; delete all (bonus and combo editing: section 11.6)
   16. rider: admin can hide the score and results; then the page says only "Received"
   17. admin: rider page flags load and save
   18. scorer: printable rider summary lists claims in the order sent, with the score (check boxes,
       auto-counted combo row, print media hides the controls, rider choice remembered)
   Scorer tests also check the nav has no Admin link for a plain scorer.
 
-Section 11.6 lists the scouter and bonuses page tests (25 browser tests in all).
+Section 11.6 lists the scouter and bonuses page tests (28 browser tests in all).
 
 ### 7.4 `tests/security.test.mjs`
 Own PGlite database (stubs + schema) with roles anon, stranger (signed in, not a scorer), scorer, admin;
@@ -785,7 +789,8 @@ riders 1 and 2. Browser parts use `tests/browser.mjs`. Tests:
   from a URL; accepts anon and publishable keys.
 - pages: a hostile string (`"'><img src=x onerror=...><script>...`) as event name, names, notes, reasons,
   emails, actions and error messages renders as text on rider, review (cards, table, dialog, add form, rider summary),
-  activity, admin (lists and edit fields) and leader board pages; nothing runs.
+  activity, admin (lists, scouters and edit fields), bonuses (review cards, decided list, bonus edit),
+  scout (history, leader board, error messages) and leader board pages; nothing runs.
 
 All tests must pass with `npm test` before the work is called done.
 
@@ -835,7 +840,7 @@ ARSN,WXYZ
 
 ## 10. Done when
 
-1. `npm install && npm run test:setup && npm test` passes all 65 tests (18 schema, 25 browser, 22 security).
+1. `npm install && npm run test:setup && npm test` passes all 68 tests (18 schema, 28 browser, 22 security).
 2. Pasting `schema.sql` into a fresh Supabase project runs without errors, and running it twice is harmless.
 3. Following README setup with the `samples/` CSVs, a rider can submit from a phone, a scorer can
    approve, and the leader board shows the score (ABCD + WXYZ approved = 175 with combo ARSN).
@@ -937,7 +942,7 @@ p_taken_at timestamptz default null) returns json`. In order:
 6. Insert (`note = nullif(trim(p_note), '')`, `submitted_by = current_email()`); return
    `{candidate_id, status: 'pending', duplicate: false}`.
 
-**Admin functions** (security definer, `require_admin()` first):
+**Admin and shared functions** (security definer; `require_admin()` first unless noted):
 - `admin_decide_ref(p_candidate_id uuid, p_approve boolean, p_reason text default null,
   p_ref_path text default null) returns json`.
   Not found -> `'Photo not found.'`; not pending -> `'This photo was already decided.'`; reject with
@@ -947,7 +952,7 @@ p_taken_at timestamptz default null) returns json`. In order:
   candidate becomes `approved` with `ref_path = p_ref_path`, and `bonuses.ref_photo_path = p_ref_path`
   (the trigger closes the rest). Returns `{status, old_path}`, where `old_path` is the replaced
   reference photo (null if none), so the page can delete that file.
-- `scout_owns_photo(p_path text) returns boolean` (security definer helper for the storage read rule):
+- `scout_owns_photo(p_path text) returns boolean` (no admin check; helper for the storage read rule):
   a candidate with that `photo_path` was sent by `current_email()`.
 - `admin_scouter_list() returns table (email text, name text, last_sign_in_at timestamptz, sent
   bigint, approved bigint)`: every scouter with the latest `auth.users.last_sign_in_at` (matched
@@ -998,16 +1003,18 @@ candidates (cascade); the files stay in storage as before.
 - Header: event name and `Scouting - <name>`. Progress line `<done> of <total> bonuses have a
   reference photo.`
 - **List view**: tabs `Needed (n)` (default), `Done (n)` and `Leader board`, search by code or name, tab
-  remembered as `scout_tab`. **Leader board** tab: `rpc('scout_leaderboard')` loaded when the tab opens
-  (and on each reload while it is open); table Place, Scouter, Approved (bold), Sent, the signed-in
-  scouter's row highlighted (`tr.attention`); help text says one point per approved photo and that this
-  is not the rider leader board; search box and bonus list hidden. Each row: code, name, and a badge:
+  remembered as `scout_tab`. Each bonus row: code, name, points and a badge:
   - Needed: `Your photo is waiting for review` (own pending); `Rejected - send another` (latest own
     is rejected); `<n> photo(s) from other scouters waiting` (waiting from others only, so the scouter
     can choose another bonus); otherwise no badge.
-  - Done: `Done` (muted). Done bonuses cannot be opened for sending.
+  - Done: `Done` badge, row dimmed (`.bonus-btn.done`). Opening one shows the approved photo and
+    the done message, with no form.
   - Empty: `Every bonus has a reference photo. Thank you!` / `No bonuses are done yet.` /
     `No bonuses match.`
+- **Leader board** tab (search box and bonus list hidden): `rpc('scout_leaderboard')` loaded when the
+  tab opens and on each reload while it is open (not before); table Place, Scouter, Approved (bold),
+  Sent, the signed-in scouter's row highlighted (`tr.attention`, matched by name); help text says one
+  point per approved photo and that this is not the rider leader board; empty `No scouters yet.`
 - **Bonus view** (tap): back link, code, name, points, description, the approved photo when done,
   **Your photos** (own history: status badge, sent time, `Reason: <reason>` for rejected/closed, the
   photo via `createSignedUrls` from `scout-photos`, 1 hour), then the form: photo input `accept="image/*"` (required), optional
@@ -1019,19 +1026,22 @@ candidates (cascade); the files stay in storage as before.
   `file.lastModified`. On error keep the draft and show `errorText`. On success: reload, back to the
   list, `Sent: <CODE>. An admin will review it.` If the reply says the bonus already has a photo,
   show that message, reload, and drop the draft.
-- **Staying current**: reload `scout_session` every 30 s while visible and on the list view, on
-  `visibilitychange` to visible, and after each submit. A bonus another scouter got approved moves to
-  Done within 30 s. If it is open in the bonus view, the form is replaced by the done message on the
-  next reload.
+- **Staying current**: reload `scout_session` every 30 s while visible and no photo is chosen but
+  unsent (so a half-filled form is never disturbed), on `visibilitychange` to visible, and after each
+  submit. A reload keeps the open bonus view (and any draft). A bonus another scouter got approved moves
+  to Done within 30 s; if it is open in the bonus view, the form is replaced by the done message.
+  Own photo links are signed once per visit.
 
 ### 11.4 `bonuses.html` (admins only)
 - Same sign-in / not-admin handling as admin.html (with `Bonuses` in the messages). Loads PapaParse.
   `main.wide`.
-- Tabs (remembered as `bonuses_tab`): **Photos to review (n)**, **Bonuses**, **Combos**, **Import**.
+- Tabs (remembered as `bonuses_tab`, `role="tab"`): **Photos to review (n)**, **Bonuses**, **Combos**,
+  **Import**. Under the heading on every tab: `<done> of <total> bonuses have a reference photo.`
 - **Photos to review**: pending `ref_candidates` joined to bonuses and scouters, oldest first. Each
   card: code, name, description, **Scouter photo** and **Current reference photo** side by side (the
   `compare` layout; `None yet` when there is none), scouter name and email, sent time, photo file time,
-  note, then Approve (green), reason input (placeholder says the scouter sees it), Reject (red).
+  note, then Approve (green), reason input (placeholder says the scouter sees it), Reject (red). A
+  Refresh button reloads the queue. Results: `Approved the photo for <CODE>.` / `Rejected a photo for <CODE>.`
   Scouter photos load as signed links (`scout-photos`, 1 hour).
   Approving when a reference photo exists asks `Replace the current reference photo for <CODE>?`.
   Approve = download the scouter file, upload it to `bonus-photos/<CODE>/<uuid>.<ext>`, then
@@ -1039,15 +1049,26 @@ candidates (cascade); the files stay in storage as before.
   error shows on that photo. After
   approve the page deletes `old_path` from `bonus-photos`. Reject without a reason focuses the input
   and warns. Several photos for one bonus are grouped under that bonus, so the admin picks the best
-  one and the others close themselves. A **Decided** toggle lists the latest 100 decided candidates
-  (status, decided by, time, reason). Auto-refresh every 30 s while visible, skipped while a reason
+  one and the others close themselves. Checkbox `Show decided photos (latest 100)` shows a table:
+  Decided, Status (`Approved` / `Rejected` / `Closed`), Bonus, Scouter, Decided by, Reason. Auto-refresh every 30 s while visible, skipped while a reason
   input has text or focus. Empty: `No scouter photos waiting.`
-- Tabs use `role="tab"`. The page shows `<done> of <total> bonuses have a reference photo.` under the
-  heading.
 - **Bonuses**: the Bonuses card moved from admin.html, plus a **Photo status** column (`Approved` with
   thumb / `<n> waiting` / `Needed` / `not needed` for combos and penalties), a `Needs a photo only`
-  checkbox filter, and the progress line from 11.3. Edit dialog unchanged (direct admin upload still
+  checkbox filter. Edit dialog unchanged (direct admin upload still
   works and closes pending candidates through the trigger).
+- **Downloading reference photos** (Bonuses tab): `Download all reference photos (.zip)` button, and a
+  `Download` link next to each approved photo in the Photo status column. Help text:
+  `Downloaded photos are named by bonus code, in lower case (ABCD -> abcd.jpg).`
+  - Names (`bonusFileName` in setup.js): the bonus code in lower case (codes are unique letters and
+    digits, so names never clash). Extension from the stored path (`jpg` if none).
+  - Files come from `sb.storage.from('bonus-photos').download(path)`. One photo is saved at once. The
+    zip (`reference-photos.zip`) is built in the page by `makeZip` (setup.js): stored, not compressed
+    (photos are already compressed), so no zip library is needed. It holds every bonus that has a photo,
+    plus `not-included.txt` listing photo-needing bonuses with no photo yet and any that failed to
+    download (CRLF lines). Progress `Downloading photo <i> of <n>...`; result
+    `Zipped <n> photo(s).` plus `<m> bonus(es) has/have no photo yet (listed in not-included.txt).` and
+    `Could not download: <codes>.` (warn) when any failed. None with a photo:
+    `No bonus has a reference photo yet.`
 - **Combos**: the Combos card moved from admin.html, unchanged.
 - **Import**: the bonus and combo CSV sections moved from admin.html, unchanged.
 - Sorts remembered as before (`admin_sort_bonuses|combos`) plus `bonuses_sort_decided`.
@@ -1056,8 +1077,9 @@ candidates (cascade); the files stay in storage as before.
 - Keeps Event, rider CSV import, Riders, and Delete. Bonuses, Combos and the bonus/combo import move
   to bonuses.html; a line under the heading links there.
 - New **Scouters** card: "Add scouter" (email, lower case; name) through the edit dialog. Columns
-  Email, Name, Last sign-in (`ago()` style), Photos sent, Approved, Delete (confirm
-  `Remove scouter <email>? Their photos stay.`). Data from `rpc('admin_scouter_list')`. Duplicate email
+  Email, Name, Last sign-in (`ago()` style, `never`), Photos sent, Approved, Edit (name only; the email
+  is read-only) / Delete (confirm `Remove scouter <email>? Their photos stay.`). Data from
+  `rpc('admin_scouter_list')`; sort remembered as `admin_sort_scouters`. Duplicate email
   -> `<email> is already used.` Help text: scouters sign in with an emailed link on the phone they
   will use, and see only the scout page.
 
@@ -1079,15 +1101,18 @@ candidates (cascade); the files stay in storage as before.
   review card shows both photos and the scouter, decided list, reject needs a reason, approve confirms
   the replace, downloads the private photo, uploads the copy, decides with its path and deletes the old
   file; (f) a failed approval deletes the copy; (g) bonuses page edit / combos / photo status column and
-  filter, bonus CSV import; (h) admin: scouters card add (duplicate explained) / list / delete, moved
+  filter, bonus CSV import; (h) download file names are the code in lower case, extension from the
+  path; (i) zip holds every photo under its bonus code with correct
+  checksums plus not-included.txt, and a single download has the same name; (j) a failed photo is listed
+  and the rest still zip; (k) admin: scouters card add (duplicate explained) / list / delete, moved
   cards gone from admin.html; nav shows Scout / Bonuses only to the right people, and no rider leader board
   link for a scouter-only person.
 - Security: allowlists gain the new functions and tables; a scouter has zero rows in every table
   and view, cannot call scorer or admin functions, cannot upload outside `scout-photos/<CODE>/`, reads
   only their own scouter photos (not another scouter's, not rider photos), cannot list `bonus-photos`,
   and cannot overwrite or delete a file; anon and scorers cannot read `scout-photos`; a scorer who is not a scouter cannot use
-  `scout_*`; hostile text as scouter name, note and reason renders as text on scout, bonuses and admin
-  pages.
+  `scout_*`; the scouter leader board has only finish, name, approved, sent (no emails); hostile text as
+  scouter name, note and reason renders as text on scout, bonuses and admin pages.
 
 ### 11.7 Not built
 - Capturing device GPS with the scouter photo. This fits the tabled location check well (section 9):

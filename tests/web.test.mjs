@@ -2,6 +2,8 @@
 // Run: npm test   (needs Playwright's Chromium; CDN libraries are served from node_modules)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { crc32 } from 'node:zlib';
 import { APP, API, TOKEN, newPage, useBrowser, getBrowser } from './browser.mjs';
 
 useBrowser();
@@ -724,6 +726,95 @@ test('bonuses page: a failed approval removes the copy again', async () => {
   const del = await callMade(page, calls, (c) => c.key === 'DELETE /storage/v1/object/bonus-photos');
   assert.deepEqual(del.json, { prefixes: [up.key.replace('POST /storage/v1/object/bonus-photos/', '')] });
   assert.equal(await k1.getByRole('button', { name: 'Approve' }).isDisabled(), false);
+  assert.deepEqual(errors, []);
+});
+
+// Read a stored (uncompressed) zip: [{ name, data, crcOk }] from its central directory
+function readZip(buf) {
+  const end = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  assert.ok(end >= 0, 'zip has an end record');
+  const count = buf.readUInt16LE(end + 10);
+  let p = buf.readUInt32LE(end + 16);
+  const out = [];
+  for (let i = 0; i < count; i++) {
+    assert.equal(buf.readUInt32LE(p), 0x02014b50);
+    const crc = buf.readUInt32LE(p + 16), size = buf.readUInt32LE(p + 20), nlen = buf.readUInt16LE(p + 28);
+    const local = buf.readUInt32LE(p + 42);
+    const name = buf.subarray(p + 46, p + 46 + nlen).toString();
+    assert.equal(buf.readUInt32LE(local), 0x04034b50);
+    const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
+    const data = buf.subarray(start, start + size);
+    out.push({ name, data, crcOk: crc32(data) === crc });
+    p += 46 + nlen;
+  }
+  return out;
+}
+
+test('bonuses page: reference photo file names are the bonus code in lower case', async () => {
+  const { page, errors } = await newPage(BONUS_PAGE(), { session: true });
+  await page.goto(`${APP}bonuses.html`);
+  await page.locator('[data-candidate="k1"]').waitFor();
+  const r = await page.evaluate(async () => {
+    const { bonusFileName, photoExt } = await import('./setup.js');
+    return { names: ['ABCD', 'ABC1'].map(bonusFileName), ext: [photoExt('A/x.JPG'), photoExt('A/x'), photoExt('A/x.webp')] };
+  });
+  assert.deepEqual(r.names, ['abcd', 'abc1']);
+  assert.deepEqual(r.ext, ['jpg', 'jpg', 'webp']);
+  assert.deepEqual(errors, []);
+});
+
+test('bonuses page: download all reference photos as a zip, or one at a time, named by bonus code', async () => {
+  const photo = (p) => Buffer.from(`photo bytes for ${p}`);
+  const { page, calls, errors } = await newPage(BONUS_PAGE({
+    'GET /rest/v1/bonuses': () => ({ json: [
+      { code: 'ABCD', name: 'Old Mill', points: 100, sort_order: 1, ref_photo_path: 'ABCD/a.jpg' },
+      { code: 'WXYZ', name: 'Covered bridge', points: 50, sort_order: 2, ref_photo_path: 'WXYZ/b.png' },
+      { code: 'ABC1', name: 'Old mill', points: 10, sort_order: 3, ref_photo_path: 'ABC1/c.jpg' },
+      { code: 'ABC2', name: 'Gas stop', points: 10, sort_order: 4, ref_photo_path: null },
+      { code: 'ARSN', name: 'Mill + bridge', points: 25, sort_order: 5, ref_photo_path: null }] }),
+    'GET /storage/v1/object/bonus-photos/': (c, r) => {
+      r.fulfill({ contentType: 'image/jpeg', body: photo(c.url.pathname.split('/bonus-photos/')[1]),
+        headers: { 'access-control-allow-origin': '*' } });
+      return 'handled';
+    },
+  }), { session: true });
+  await page.goto(`${APP}bonuses.html`);
+  await page.getByRole('tab', { name: 'Bonuses', exact: true }).click();
+  await page.locator('[data-dl="WXYZ"]').waitFor();
+
+  // The zip: every photo, named by its bonus code, plus what is missing
+  const [zip] = await Promise.all([page.waitForEvent('download'), page.click('#dl-zip')]);
+  assert.equal(zip.suggestedFilename(), 'reference-photos.zip');
+  const files = readZip(readFileSync(await zip.path()));
+  assert.deepEqual(files.map((f) => f.name), ['abcd.jpg', 'wxyz.png', 'abc1.jpg', 'not-included.txt']);
+  assert.ok(files.every((f) => f.crcOk), 'checksums match');
+  assert.equal(files[1].data.toString(), 'photo bytes for WXYZ/b.png');
+  assert.match(files[3].data.toString(), /No reference photo yet:\r\nABC2 Gas stop/);
+  assert.doesNotMatch(files[3].data.toString(), /ARSN/, 'combos need no photo');
+  await page.getByText('Zipped 3 photos. 1 bonus has no photo yet (listed in not-included.txt).').waitFor();
+
+  // One photo: same name as in the zip
+  const [one] = await Promise.all([page.waitForEvent('download'), page.click('[data-dl="ABC1"]')]);
+  assert.equal(one.suggestedFilename(), 'abc1.jpg');
+  assert.equal(readFileSync(await one.path()).toString(), 'photo bytes for ABC1/c.jpg');
+  assert.ok(calls.some((c) => c.key === 'GET /storage/v1/object/bonus-photos/ABC1/c.jpg'));
+  assert.equal(await page.locator('[data-dl="ABC2"]').count(), 0, 'no download without a photo');
+  assert.deepEqual(errors, []);
+});
+
+test('bonuses page: a photo that fails to download is listed, the rest are still zipped', async () => {
+  const { page, errors } = await newPage(BONUS_PAGE({
+    'GET /storage/v1/object/bonus-photos/WXYZ': () => ({ status: 404, json: { statusCode: '404', error: 'not_found', message: 'Object not found' } }),
+    'GET /storage/v1/object/bonus-photos/': servePng,
+  }), { session: true });
+  await page.goto(`${APP}bonuses.html`);
+  await page.getByRole('tab', { name: 'Bonuses', exact: true }).click();
+  await page.locator('[data-dl="WXYZ"]').waitFor();
+  const [zip] = await Promise.all([page.waitForEvent('download'), page.click('#dl-zip')]);
+  const files = readZip(readFileSync(await zip.path()));
+  assert.deepEqual(files.map((f) => f.name), ['not-included.txt']);
+  assert.match(files[0].data.toString(), /Could not download:\r\nWXYZ/);
+  await page.locator('#bonuses-msg', { hasText: 'Could not download: WXYZ.' }).waitFor();
   assert.deepEqual(errors, []);
 });
 

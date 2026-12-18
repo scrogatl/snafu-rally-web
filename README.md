@@ -15,7 +15,7 @@ Full design and rules: [SPEC.md](SPEC.md).
 | `scorer.html` | Scorer | Approve / deny / revert claims as photo cards or a sortable table; open a claim to compare it with the bonus reference photo; add a claim for a rider; print a rider summary to hand to the rider. |
 | `activity.html` | Scorer | What is happening now: claim feed, which riders have opened their link, scorer sign-ins. |
 | `admin.html` | Admin | Event settings, rider CSV import, edit riders, rider links, scouters, delete all. |
-| `bonuses.html` | Admin | Review scouter reference photos; edit bonuses (with reference photo) and combos; bonus and combo CSV import. |
+| `bonuses.html` | Admin | Review scouter reference photos; edit bonuses (with reference photo) and combos; bonus and combo CSV import; download reference photos (one, or all as a zip) named by bonus code, e.g. `abcd.jpg`. |
 | `scout.html` | Scouter | Before the rally: see which bonuses still need a reference photo and send one; scouter leader board (approved photos per scouter). |
 | `leaderboard.html` | Anyone | Live ranking. |
 
