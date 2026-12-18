@@ -84,6 +84,7 @@ License: GPL-3.0-or-later (same as the original `snafu-rally-scoring` repo).
 CLAUDE.md                  short agent notes (context, decisions, commands)
 LICENSE                    GPL v3
 README.md                  setup guide
+docs/admin-guide.md        how to run a rally (for admins: setup, scouters, rally day, results)
 SPEC.md                    this file
 netlify.toml               publish web/, build = node scripts/write-config.mjs
 package.json

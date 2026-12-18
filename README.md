@@ -8,6 +8,7 @@ the leader board.
 
 **Status: test build.** No location checks, offline queue or QR printing yet.
 Full design and rules: [SPEC.md](SPEC.md).
+Running a rally (for admins): [docs/admin-guide.md](docs/admin-guide.md).
 
 | Page | Who | What |
 |---|---|---|
