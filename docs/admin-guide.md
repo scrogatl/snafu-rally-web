@@ -1,0 +1,342 @@
+# Admin guide
+
+How to run a rally with this app, from setting it up to printing the results. It is written for rally
+admins, not developers. For installing the app itself, see the [README](../README.md).
+
+Contents:
+1. [Who does what](#1-who-does-what)
+2. [Signing in](#2-signing-in)
+3. [Before the rally: set up the event](#3-before-the-rally-set-up-the-event)
+4. [Before the rally: bonuses and combos](#4-before-the-rally-bonuses-and-combos)
+5. [Before the rally: reference photos and scouters](#5-before-the-rally-reference-photos-and-scouters)
+6. [Before the rally: riders and their links](#6-before-the-rally-riders-and-their-links)
+7. [Rally day: reviewing claims](#7-rally-day-reviewing-claims)
+8. [Rally day: keeping an eye on things](#8-rally-day-keeping-an-eye-on-things)
+9. [After the rally](#9-after-the-rally)
+10. [How the score is worked out](#10-how-the-score-is-worked-out)
+11. [Problems and fixes](#11-problems-and-fixes)
+12. [Starting over](#12-starting-over)
+13. [Checklist](#13-checklist)
+
+---
+
+## 1. Who does what
+
+| Person | Signs in with | Uses | Can |
+|---|---|---|---|
+| **Rider** | Nothing. A personal link opens their page. | `rider.html` | Send a photo for each bonus, see what they sent and (if you allow it) their score. |
+| **Scorer** | Emailed sign-in link | Review, Activity, Leader board | Approve or deny claims, add claims for riders, print rider summaries. |
+| **Admin** | Emailed sign-in link | Everything a scorer uses, plus Admin and Bonuses | Set up the event, riders, bonuses, combos, scouters and reference photos. |
+| **Scouter** | Emailed sign-in link | Scout | Before the rally: send reference photos for bonuses that still need one. |
+
+Pages (add them to the end of your site address, for example `https://your-site/admin.html`):
+
+| Page | Who | What it is for |
+|---|---|---|
+| `admin.html` | Admins | Event settings, riders and their links, scouters, deleting data |
+| `bonuses.html` | Admins | Bonuses, combos, reference photos, scouter photos to review |
+| `scorer.html` | Scorers and admins | Reviewing claims (the **Review** link) |
+| `activity.html` | Scorers and admins | Who has opened their link, the claim feed, scorer sign-ins |
+| `leaderboard.html` | Anyone | The rider leader board |
+| `scout.html` | Scouters | Taking reference photos before the rally |
+| `rider.html?t=...` | One rider | That rider's own page (the link is their key) |
+
+---
+
+## 2. Signing in
+
+1. Open any staff page (for example `admin.html`).
+2. Type your email and tap **Email me a link**.
+3. Open the email and tap the link **on the same device and browser** you will use. The link signs in
+   that browser only.
+
+You stay signed in on that browser until you tap **Sign out** in the menu bar.
+
+**Becoming a scorer or admin.** Scorers and admins cannot be added from the pages, on purpose. Someone
+with access to the Supabase project adds them in Supabase -> SQL Editor:
+
+```sql
+insert into scorers (email, is_admin) values ('helper@example.com', false);   -- scorer
+insert into scorers (email, is_admin) values ('boss@example.com', true);      -- admin
+update scorers set is_admin = true where email = 'helper@example.com';        -- make a scorer an admin
+```
+
+Emails must be in lower case. Scouters are different: you add them yourself on the admin page
+(section 5).
+
+If the page says your email "is not on the scorer list", it has not been added yet, or was added with
+a different spelling.
+
+---
+
+## 3. Before the rally: set up the event
+
+Open **Admin** and fill in the **Event** card, then **Save**:
+
+- **Event name**: shown at the top of every rider page.
+- **Attempts allowed per bonus**: how many times a rider may send the same bonus (1 to 10, normally 3).
+  A denied attempt still counts. When a rider runs out, their page tells them to see rally staff, and a
+  scorer can add the claim for them (section 7).
+- **Claims open**: untick it to stop all rider submissions (for example at the finish time). Scorers can
+  still review and add claims.
+- **Rider page shows**:
+  - **Score**: untick to hide each rider's score from them. This also hides the public leader board
+    (scorers still see it). Useful if you announce results at a banquet.
+  - **Approved / denied and deny reasons**: untick to hide results from riders. They then see every
+    bonus they sent as "Received", with no reasons. The database does the hiding, so riders cannot get
+    around it.
+
+---
+
+## 4. Before the rally: bonuses and combos
+
+Open **Bonuses** (in the menu bar, admins only).
+
+### Bonus rules
+- **Code**: 4 capital letters (`ABCD`) or 3 letters and a digit (`ABC1`). Riders pick bonuses by code,
+  so keep them short and distinct. A code cannot be changed later: delete the bonus and add it again.
+- **Points**: whole numbers. A **negative** number makes it a **penalty** in percent: `-25` takes 25%
+  off the rider's score. Riders never see penalties; only scorers add them (section 7).
+- **Order**: the order bonuses appear on the rider page (optional).
+- **Description**: what the rider has to photograph. Riders read this, so be specific
+  ("Photo of the water wheel with your rally flag").
+
+### Import from a spreadsheet (fastest)
+1. In Google Sheets, open the bonus tab and use File -> Download -> Comma-separated values (.csv).
+2. On the Bonuses page, open the **Import** tab, choose the file under **Bonuses (Bonus Master)**.
+3. The page checks every row first and lists any problems with the spreadsheet row number. Fix them in
+   the sheet and choose the file again.
+4. When it says "N rows look good", tap **Import**.
+
+Columns it understands: `Bonus ID` (or `code`), `POINTS`, `Name`, `Description`. Importing again
+updates bonuses with the same code and adds new ones; it does not delete any.
+
+**Import bonuses before combos.**
+
+### Combos
+A combo is a bonus that also counts automatically when a rider has **every** bonus in it approved.
+For example ARSN (25 pts) = ABCD + WXYZ.
+
+1. Add the combo as an ordinary bonus first (it needs its own code and points).
+2. Either import the combo sheet (`Combo ID`, `Member Bonus ID`, one row per member) on the **Import**
+   tab, or open the **Combos** tab, tap **Add combo**, and type the member codes separated by commas
+   or spaces.
+
+Importing combos **replaces all combos** with what is in the file. Riders may also send a combo
+directly (no photo needed); it never counts twice. Combos of combos are not supported.
+
+### Edit or delete one bonus
+On the **Bonuses** tab use **Edit** or **Delete** on its row. A bonus that riders have already claimed
+cannot be deleted (the page says so); delete its claims first if you really mean it.
+
+---
+
+## 5. Before the rally: reference photos and scouters
+
+A **reference photo** shows what a bonus should look like. Riders can tap **Show reference photo** on
+the bonus, and scorers see it next to the rider's photo when reviewing. Reference photos can be opened
+by anyone who has their link, so do not use photos of people.
+
+There are two ways to get them.
+
+### Add one yourself
+Bonuses tab -> **Edit** -> choose a file under **Reference photo** -> **Save**. To take one away, tick
+**Remove the reference photo**.
+
+### Let scouters collect them
+Scouters are volunteers who ride out before the rally and photograph each bonus.
+
+**Add scouters:** Admin page -> **Scouters** card -> **Add scouter** -> their email and name. Tell them:
+- open `scout.html` **on the phone they will take photos with**,
+- sign in with their email (the link must be opened on that phone),
+- the **Needed** tab lists bonuses that still need a photo; tap one, take the photo, add a note if it
+  helps (where they stood, what to look for), and tap **Send photo**,
+- with no signal, the photo stays on screen; tap Send again once back in coverage.
+
+Scouters only see the scout page. They cannot see riders, claims, or other scouters' photos. Their
+photos stay private until you approve one.
+
+**Review their photos:** Bonuses page -> **Photos to review** (the number in brackets is how many are
+waiting). Each card shows the scouter's photo next to the current reference photo (or "None yet").
+- **Approve** makes it the bonus's reference photo. The bonus then shows as Done on every scouter's
+  page (within about 30 seconds), and any other waiting photos for that bonus close themselves. If the
+  bonus already has a photo, you are asked before it is replaced.
+- **Reject** needs a reason, which the scouter sees ("Too dark - stand closer to the sign"). They can
+  then send another.
+- Several photos for the same bonus are grouped together, so you can pick the best one.
+- Tick **Show decided photos** to see past decisions.
+
+The page refreshes itself every 30 seconds (not while you are typing a reason), or tap **Refresh**.
+
+**Track progress:** the line under the Bonuses heading says how many bonuses have a reference photo.
+On the Bonuses tab, the **Photo status** column says Approved, *n* waiting, Needed, or not needed (combos
+and penalties never need one). Tick **Needs a photo only** to see what is left.
+
+**Scouter leader board:** scouters have their own leader board on the scout page: one point per photo
+you approved. The Scouters card on the admin page shows the same counts, plus each scouter's last
+sign-in.
+
+### Download reference photos
+Bonuses tab:
+- **Download all reference photos (.zip)** saves `reference-photos.zip` with one photo per bonus,
+  named by bonus code in lower case (`abcd.jpg`). It also holds `not-included.txt`, listing bonuses
+  that have no photo yet.
+- **Download** next to a single photo saves just that one, with the same name.
+
+Handy for a printed rally book or a backup.
+
+---
+
+## 6. Before the rally: riders and their links
+
+Open **Admin**.
+
+### Add riders
+- **Import:** download the rider tab from Google Sheets as CSV (`Rider Number`, `Name`, `Email`) and
+  use **Import riders from CSV**. Importing again updates riders with the same number and adds new ones.
+  Their links do not change.
+- **One at a time:** **Add rider** on the Riders card.
+
+### Send each rider their link
+Every rider has a private link (the **open** link in the Riders table). The link is their key: anyone
+with it can send bonuses as that rider, so send it only to them.
+
+- **Download links as CSV** gives a spreadsheet of number, name, email and link, ready for a mail merge
+  or text messages.
+- Ask riders to open the link before the rally and add it to their home screen. The Activity page
+  shows who has opened theirs (section 8).
+
+**A rider lost their link, or shared it:** tap **New link** on their row. The old link stops working at
+once; send them the new one. Their claims are kept.
+
+---
+
+## 7. Rally day: reviewing claims
+
+Open **Review** (`scorer.html`). Riders often send claims late, when they get signal back; that is
+normal.
+
+### Pending tab
+Claims waiting for a decision, oldest first. The page refreshes every 20 seconds while you are on it.
+
+- Tap the photo or the bonus title to open the claim large, with the **reference photo** beside it.
+- **Approve** if it is right.
+- **Deny** needs a **reason**, and the rider sees it (unless results are hidden), so write it for them:
+  "Flag not visible - send again with the flag in the photo". If they have attempts left, they can try
+  again.
+- **Cards / Table** switches between big cards and a dense, sortable table (handy at a desk).
+- The filter box takes a rider number (exact) or the start of a bonus code.
+
+### Decided tab
+The latest 100 decisions. **Revert to pending** undoes a decision, for example to change a deny to an
+approve. Every change is recorded with who did it and when.
+
+### Add claim tab
+For anything a rider did not send themselves:
+- a rider whose phone died, or who ran out of attempts,
+- **penalties** (late arrival, missed checkpoint), which only staff can add,
+- checkpoint entries.
+
+Pick the rider number, the bonus (penalties included), **Approve now** or **Add as pending**, an
+optional note and photo.
+
+---
+
+## 8. Rally day: keeping an eye on things
+
+- **Activity** (`activity.html`): tiles show how many riders opened their link, how many have sent a
+  claim, how many claims are waiting, and when the last one came in. The **Riders** tab highlights riders
+  who never opened their link (worth a phone call before the start). **Claim activity** is the full feed
+  of submissions and decisions. **Scorers** shows when each scorer last signed in.
+- **Leader board** (`leaderboard.html`): open to anyone, refreshes every 30 seconds. Hidden from the
+  public if you turned off "Score" in the Event card.
+
+---
+
+## 9. After the rally
+
+1. Untick **Claims open** at the finish time (Admin -> Event -> Save).
+2. Clear the **Pending** tab so every claim is decided.
+3. Add any late penalties with **Add claim**.
+4. If you hid scores or results, tick them back on when you announce.
+5. Print a **Rider summary** for each rider: Review -> **Rider summary** -> pick the rider -> **Print**. It
+   lists every claim in the order sent with its result, the combos that counted, the score, and lines to
+   sign. If anything is still pending, the sheet says the score may change.
+
+---
+
+## 10. How the score is worked out
+
+Same rule as the old spreadsheet:
+
+1. Add up the points of every **approved** bonus, plus every combo whose parts are all approved.
+2. If the rider has any approved **penalties**, apply only the **worst** one as a percentage.
+
+Example: 160 points with a -25 penalty = 160 x 0.75 = **120**.
+
+Pending and denied claims never count. A bonus counts once, however many times it was sent.
+
+---
+
+## 11. Problems and fixes
+
+| Problem | What to do |
+|---|---|
+| A rider says their link "is not valid" | They have an old link (someone tapped **New link**) or a typo. Send the link from the Riders table again. |
+| A rider lost their link or shared it | Admin -> Riders -> **New link**, then send them the new one. |
+| A rider "used all attempts" | Check their earlier photos on the Review page. If it should count, add it with **Add claim** -> Approve now. |
+| A rider says "No signal" | Their entry stays on screen. Tap **Submit** again once in coverage; it will not be sent twice. |
+| A rider's photo will not upload | Ask them to try another photo, or to send it to staff another way and add it with **Add claim** (you can attach the photo). |
+| The sign-in email does not arrive | Check spam. The free Supabase plan only sends a few sign-in emails per hour; wait, or ask whoever runs Supabase to add an email (SMTP) service. Open the link on the same device. |
+| "Not on the scorer list" | Ask whoever runs Supabase to add the email in lower case (section 2). |
+| "Not on the scouter list" | Add them on Admin -> Scouters, spelled exactly as they type it. |
+| A scouter sent a photo for a bonus that is already done | The app refuses it and tells them. Nothing to do. |
+| The admin or Bonuses page says it is for admins only | You are a scorer, not an admin (section 2). |
+| A bonus cannot be deleted | Riders have claimed it. That is on purpose, so scores are not lost. |
+| Everything is slow or will not load | On the free Supabase plan, a project that has been idle for a week is paused. Resume it from the Supabase dashboard; nothing is lost. |
+
+---
+
+## 12. Starting over
+
+Admin -> **Delete** card, for testing or for a new event. Pick what to delete, type the phrase it asks
+for (for example `DELETE ALL CLAIMS`), and tap the red button. **This cannot be undone.**
+
+| Choice | Deletes | Keeps |
+|---|---|---|
+| All claims | Every claim and its history | Riders, links, bonuses |
+| All riders | Every rider, their links and claims | Bonuses |
+| All bonuses | Every bonus, combo, claim and scouter photo record | Riders |
+| All combos | Which bonuses make up each combo | The combo bonuses themselves |
+
+Photo files stay in storage; whoever runs Supabase can empty the buckets if needed.
+
+A good order for a test run: set up everything, have a few people try it, then **Delete -> All claims**
+before the real event. Riders, links and bonuses stay as they are.
+
+---
+
+## 13. Checklist
+
+**Weeks before**
+- [ ] Scorers and admins added in Supabase (section 2)
+- [ ] Event name, attempts, rider page settings saved (section 3)
+- [ ] Bonuses imported, then combos (section 4)
+- [ ] Scouters added and told how to use the scout page (section 5)
+- [ ] Every bonus has a reference photo, or you are happy without one (Bonuses -> Needs a photo only)
+
+**Days before**
+- [ ] Riders imported; links downloaded and sent (section 6)
+- [ ] A test claim sent and approved, then **Delete -> All claims** (section 12)
+- [ ] Activity -> Riders checked: chase riders who never opened their link
+
+**Rally day**
+- [ ] **Claims open** is ticked
+- [ ] Scorers signed in on the devices they will use
+- [ ] Review page open, Pending tab watched
+
+**Finish**
+- [ ] **Claims open** unticked
+- [ ] Pending tab empty, penalties added
+- [ ] Scores and results shown again (if hidden)
+- [ ] Rider summaries printed, leader board announced
