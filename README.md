@@ -1,5 +1,7 @@
 # snafu-rally-web
 
+[![Netlify Status](https://api.netlify.com/api/v1/badges/be69d0b6-7a86-4982-a157-ea7133c52d63/deploy-status)](https://app.netlify.com/projects/snafu-rally/deploys)
+
 Bonus claims and scoring for the SNAFU rally. Riders submit photos from a personal link on their
 phone, scorers approve or deny in a browser, and the database enforces the rules and calculates
 the leader board.
