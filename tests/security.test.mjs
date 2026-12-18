@@ -7,6 +7,7 @@
 //   stranger  = signed in with an email that is not on the scorer list
 //   scorer    = on the scorer list, not an admin
 //   admin     = scorer with is_admin
+//   scouter   = on the scouter list only (takes reference photos before the rally)
 // Part 2 checks committed files (no secret keys, pinned CDN scripts) and the Netlify config script.
 // Part 3 loads every page in Chromium with hostile data and checks nothing runs.
 import { test, before } from 'node:test';
@@ -23,6 +24,8 @@ const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
 const SCORER = 'scorer@example.com';
 const ADMIN = 'admin@example.com';
 const STRANGER = 'stranger@example.com';
+const SCOUT = 'scout@example.com';
+const SCOUT2 = 'scout2@example.com';
 let db, tokenA, tokenB;
 
 async function as(role, email, fn) {
@@ -37,6 +40,8 @@ const anon = (fn) => as('anon', null, fn);
 const stranger = (fn) => as('authenticated', STRANGER, fn);
 const scorer = (fn) => as('authenticated', SCORER, fn);
 const admin = (fn) => as('authenticated', ADMIN, fn);
+const scout = (fn) => as('authenticated', SCOUT, fn);
+const scout2 = (fn) => as('authenticated', SCOUT2, fn);
 const one = async (tx, sql, params) => (await tx.query(sql, params)).rows[0];
 const rows = async (q, sql, params) => (await q((tx) => tx.query(sql, params))).rows;
 const rejects = (p, re) => assert.rejects(p, (e) => { assert.match(e.message, re); return true; });
@@ -54,6 +59,7 @@ before(async () => {
     insert into bonuses (code, name, points) values
       ('ABCD', 'Old mill', 100), ('WXYZ', 'Covered bridge', 50), ('ARSN', 'Combo', 25), ('LAT1', 'Late', -25);
     insert into combo_members values ('ARSN', 'ABCD'), ('ARSN', 'WXYZ');
+    insert into scouters (email, name) values ('${SCOUT}', 'Sam Scout'), ('${SCOUT2}', 'Pat Path');
   `);
   tokenA = (await db.query(`select token from riders where rider_number = 1`)).rows[0].token;
   tokenB = (await db.query(`select token from riders where rider_number = 2`)).rows[0].token;
@@ -64,10 +70,11 @@ before(async () => {
 // ---------------------------------------------------------------------------
 
 // Functions each role may call. Anything else in schema public must be closed to them.
-const ANON_FUNCTIONS = ['current_email', 'is_admin', 'is_combo', 'is_scorer', 'leaderboard', 'rider_session',
-  'rider_submit', 'rider_token_valid', 'staff_role'];
-const AUTH_FUNCTIONS = [...ANON_FUNCTIONS, 'admin_delete_all', 'admin_set_combo', 'require_admin', 'require_scorer',
-  'scorer_add_claim', 'scorer_decide', 'scorer_delete_all_claims', 'scorer_list', 'scorer_new_token'].sort();
+const ANON_FUNCTIONS = ['current_email', 'is_admin', 'is_combo', 'is_scorer', 'is_scouter', 'leaderboard', 'rider_session',
+  'rider_submit', 'rider_token_valid', 'scout_owns_photo', 'staff_role'];
+const AUTH_FUNCTIONS = [...ANON_FUNCTIONS, 'admin_decide_ref', 'admin_delete_all', 'admin_scouter_list', 'admin_set_combo',
+  'require_admin', 'require_scorer', 'require_scouter', 'scorer_add_claim', 'scorer_decide', 'scorer_delete_all_claims',
+  'scorer_list', 'scorer_new_token', 'scout_leaderboard', 'scout_session', 'scout_submit'].sort();
 
 // Table / view commands the signed-in role may try (RLS still decides which rows)
 const AUTH_TABLES = {
@@ -76,6 +83,7 @@ const AUTH_TABLES = {
   scorers: 'SELECT', claims: 'SELECT', claim_events: 'SELECT',
   approved_direct: 'SELECT', approved_effective: 'SELECT', rider_scores: 'SELECT', claims_detail: 'SELECT',
   claim_activity: 'SELECT', rider_activity: 'SELECT',
+  scouters: 'SELECT,INSERT,UPDATE,DELETE', ref_candidates: 'SELECT',
 };
 const ALL_PRIVS = ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'];
 
@@ -95,7 +103,8 @@ test('catalog: anon and signed-in users can call only the listed functions', asy
   assert.deepEqual(await can('anon'), ANON_FUNCTIONS);
   assert.deepEqual(await can('authenticated'), AUTH_FUNCTIONS);
   // Internal helpers and the Edge Function lookup stay closed
-  for (const f of ['rider_from_token', 'rider_photo_paths', 'claims_before_write', 'claims_after_write']) {
+  for (const f of ['rider_from_token', 'rider_photo_paths', 'claims_before_write', 'claims_after_write',
+    'bonuses_ref_photo_changed']) {
     assert.ok(!(await can('anon')).includes(f) && !(await can('authenticated')).includes(f), f);
   }
 });
@@ -146,18 +155,22 @@ test('catalog: policies are for signed-in users only; storage has exactly the ex
     'admin_ref_delete DELETE authenticated',
     'admin_ref_insert INSERT authenticated',
     'admin_ref_read SELECT authenticated',
+    'admin_scout_read SELECT authenticated',
     'rider_upload INSERT anon+authenticated',
     'scorer_read_photos SELECT authenticated',
     'scorer_upload INSERT authenticated',
+    'scouter_read_own SELECT authenticated',
+    'scouter_upload INSERT authenticated',
   ]);
   const buckets = (await db.query(`select id, public from storage.buckets order by id`)).rows;
-  assert.deepEqual(buckets, [{ id: 'bonus-photos', public: true }, { id: 'claims', public: false }]);
+  assert.deepEqual(buckets, [{ id: 'bonus-photos', public: true }, { id: 'claims', public: false },
+    { id: 'scout-photos', public: false }]);
 });
 
 // ---------------------------------------------------------------------------
 // Part 1b: trying it as each role
 // ---------------------------------------------------------------------------
-const TABLES = ['settings', 'scorers', 'riders', 'bonuses', 'combo_members', 'claims', 'claim_events'];
+const TABLES = ['settings', 'scorers', 'riders', 'bonuses', 'combo_members', 'claims', 'claim_events', 'scouters', 'ref_candidates'];
 const VIEWS = ['approved_direct', 'approved_effective', 'rider_scores', 'claims_detail', 'claim_activity', 'rider_activity'];
 
 test('anon key: cannot read or write any table or view', async () => {
@@ -183,6 +196,8 @@ test('anon key: cannot call scorer or admin functions, even with an admin email 
       `select scorer_new_token(1)`, `select scorer_delete_all_claims('DELETE ALL CLAIMS')`, `select * from scorer_list()`,
       `select admin_delete_all('riders', 'DELETE ALL RIDERS')`, `select admin_set_combo('ARSN', array['ABCD','WXYZ'])`,
       `select rider_photo_paths('${tokenA}')`, `select rider_from_token('${tokenA}')`,
+      `select scout_session()`, `select scout_submit('${uuid()}', 'ABCD', 'ABCD/x.jpg')`, `select * from scout_leaderboard()`,
+      `select admin_decide_ref('${uuid()}', false, 'x')`, `select * from admin_scouter_list()`,
     ]) {
       await rejects(q((tx) => tx.query(sql)), /permission denied/, sql);
     }
@@ -205,8 +220,13 @@ test('signed in but not a scorer: sees nothing, changes nothing', async () => {
     await rejects(stranger((tx) => tx.query(sql)), /Not authorized. Your email is not on the scorer list/, sql);
   }
   for (const sql of [`select scorer_new_token(1)`, `select admin_delete_all('riders', 'DELETE ALL RIDERS')`,
-    `select admin_set_combo('ARSN', array['ABCD','WXYZ'])`, `select scorer_delete_all_claims('DELETE ALL CLAIMS')`]) {
+    `select admin_set_combo('ARSN', array['ABCD','WXYZ'])`, `select scorer_delete_all_claims('DELETE ALL CLAIMS')`,
+    `select admin_decide_ref('${uuid()}', false, 'x')`, `select * from admin_scouter_list()`]) {
     await rejects(stranger((tx) => tx.query(sql)), /Only rally admins/, sql);
+  }
+  for (const sql of [`select scout_session()`, `select scout_submit('${uuid()}', 'ABCD', 'ABCD/x.jpg')`,
+    `select * from scout_leaderboard()`]) {
+    await rejects(stranger((tx) => tx.query(sql)), /not on the scouter list/, sql);
   }
   assert.equal(await stranger((tx) => one(tx, 'select staff_role() r')).then((r) => r.r), null);
 });
@@ -320,6 +340,73 @@ test('storage: riders upload only into their own folder; nobody but staff can re
   assert.equal((await rows(scorer, `select * from storage.objects where bucket_id = 'bonus-photos'`)).length, 0);
   assert.ok((await rows(scorer, `select * from storage.objects where bucket_id = 'claims'`)).length >= 2);
   assert.equal((await rows(admin, `select * from storage.objects where bucket_id = 'bonus-photos'`)).length, 1);
+});
+
+test('scouter: sees only the scout page data; no tables, no staff functions, private photos stay private', async () => {
+  // No table or view rows at all; writes refused or touch nothing
+  for (const t of [...TABLES, ...VIEWS]) {
+    assert.equal((await rows(scout, `select * from ${t}`)).length, 0, t);
+  }
+  await rejects(scout((tx) => tx.query(`insert into scouters (email, name) values ('friend@example.com', 'F')`)), /row-level security/);
+  await rejects(scout((tx) => tx.query(`insert into ref_candidates (bonus_code, photo_path, submitted_by) values ('ABCD', 'ABCD/x.jpg', '${SCOUT}')`)), /permission denied/);
+  for (const sql of [`update bonuses set ref_photo_path = 'ABCD/x.jpg'`, `delete from scouters`, `update scouters set name = 'x'`]) {
+    assert.equal((await scout((tx) => tx.query(sql))).affectedRows, 0, sql);
+  }
+  for (const sql of [`select scorer_decide('${uuid()}', 'approved')`, `select * from scorer_list()`]) {
+    await rejects(scout((tx) => tx.query(sql)), /not on the scorer list/, sql);
+  }
+  for (const sql of [`select admin_decide_ref('${uuid()}', true, null, 'ABCD/x.jpg')`, `select * from admin_scouter_list()`,
+    `select admin_set_combo('ARSN', '{}')`]) {
+    await rejects(scout((tx) => tx.query(sql)), /Only rally admins/, sql);
+  }
+  assert.equal((await scout((tx) => one(tx, 'select staff_role() r'))).r, null);
+  // Scorers are not scouters
+  await rejects(scorer((tx) => tx.query('select scout_session()')), /not on the scouter list/);
+
+  // Uploads: only <CODE>/<name>.<ext> in scout-photos
+  const put = (q, bucket, name) => q((tx) => tx.query(`insert into storage.objects (bucket_id, name) values ($1, $2)`, [bucket, name]));
+  const mine = `ABCD/${uuid()}.jpg`;
+  await put(scout, 'scout-photos', mine);
+  for (const name of ['x.jpg', 'abcd/x.jpg', 'ABCD/a/b.jpg', 'ABCD/../WXYZ/x.jpg', '../ABCD/x.jpg', `${tokenA}/x.jpg`]) {
+    await rejects(put(scout, 'scout-photos', name), /row-level security/, name);
+  }
+  await rejects(put(scout, 'bonus-photos', `ABCD/${uuid()}.jpg`), /row-level security/);
+  await rejects(put(scout, 'claims', `scorer/${uuid()}.jpg`), /row-level security/);
+  await rejects(put(anon, 'scout-photos', `ABCD/${uuid()}.jpg`), /row-level security/);
+  await rejects(put(scorer, 'scout-photos', `ABCD/${uuid()}.jpg`), /row-level security/);
+  // Nobody may overwrite or delete a scouter file
+  await rejects(scout((tx) => tx.query(`update storage.objects set name = 'ABCD/y.jpg' where name = $1`, [mine])), /permission denied/);
+  await rejects(scout((tx) => tx.query(`delete from storage.objects where name = $1`, [mine])), /permission denied/);
+
+  // Reading: a scouter sees only photos they sent; another scouter, scorers, anon and strangers see none
+  await scout((tx) => tx.query(`select scout_submit($1, 'ABCD', $2)`, [uuid(), mine]));
+  const theirs = `WXYZ/${uuid()}.jpg`;
+  await put(scout2, 'scout-photos', theirs);
+  await scout2((tx) => tx.query(`select scout_submit($1, 'WXYZ', $2)`, [uuid(), theirs]));
+  assert.deepEqual((await rows(scout, `select name from storage.objects where bucket_id = 'scout-photos'`)).map((r) => r.name), [mine]);
+  assert.deepEqual((await rows(scout2, `select name from storage.objects where bucket_id = 'scout-photos'`)).map((r) => r.name), [theirs]);
+  for (const q of [anon, stranger, scorer]) {
+    assert.equal((await rows(q, `select * from storage.objects where bucket_id = 'scout-photos'`)).length, 0);
+  }
+  assert.equal((await rows(admin, `select * from storage.objects where bucket_id = 'scout-photos'`)).length, 2);
+  assert.equal((await rows(scout, `select * from storage.objects where bucket_id in ('claims', 'bonus-photos')`)).length, 0);
+
+  // Session data: nothing about other scouters, riders or penalties
+  const s = JSON.stringify((await scout((tx) => one(tx, 'select scout_session() s'))).s);
+  for (const secret of [SCOUT2, 'Pat Path', theirs, tokenA, 'Alice Rider', 'alice@example.com', 'LAT1', SCORER, ADMIN]) {
+    assert.ok(!s.includes(secret), `scout session leaks ${secret}`);
+  }
+  // Scouter leader board: names and counts only
+  const sb = await scout((tx) => tx.query('select * from scout_leaderboard()'));
+  assert.deepEqual(sb.fields.map((f) => f.name), ['finish', 'name', 'approved', 'sent']);
+  assert.ok(!JSON.stringify(sb.rows).includes('@'), 'scouter board shows no emails');
+  // Reusing another scouter's submission id does not reveal their photo
+  const cid = (await db.query(`select client_id from ref_candidates where submitted_by = $1`, [SCOUT2])).rows[0].client_id;
+  await rejects(scout((tx) => tx.query(`select scout_submit($1, 'WXYZ', $2)`, [cid, `WXYZ/${uuid()}.jpg`])), /Duplicate submission id/);
+  // Limits and hostile codes
+  await rejects(scout((tx) => tx.query(`select scout_submit($1, $2, 'ABCD/x.jpg')`, [uuid(), `ABCD'; delete from bonuses; --`])), /Unknown bonus code/);
+  await rejects(scout2((tx) => tx.query(`select scout_submit($1, 'ABCD', $2, $3)`, [uuid(), `ABCD/${uuid()}.jpg`, 'x'.repeat(501)])), /check constraint/);
+  await db.exec(`delete from ref_candidates; delete from storage.objects where bucket_id = 'scout-photos'`);
 });
 
 // ---------------------------------------------------------------------------
@@ -462,7 +549,7 @@ test('pages: hostile text shows as text on the review page (cards, table, dialog
   await assertInert(page, errors);
 });
 
-test('pages: hostile text shows as text on the activity, admin and leader board pages', async () => {
+test('pages: hostile text shows as text on the activity, admin, bonuses, scout and leader board pages', async () => {
   const ago = new Date().toISOString();
   const act = await newPage({
     'POST /rest/v1/rpc/staff_role': () => ({ json: 'admin' }),
@@ -482,18 +569,67 @@ test('pages: hostile text shows as text on the activity, admin and leader board 
     'POST /rest/v1/rpc/staff_role': () => ({ json: 'admin' }),
     'GET /rest/v1/settings': () => ({ json: { id: 1, event_name: EVIL, max_attempts: 3, claims_open: true } }),
     'GET /rest/v1/riders': () => ({ json: [{ id: 1, rider_number: 42, name: EVIL, email: EVIL, token: TOKEN }] }),
-    'GET /rest/v1/bonuses': () => ({ json: [{ code: 'ABCD', name: EVIL, points: 1, sort_order: 1, description: EVIL, ref_photo_path: null }] }),
-    'GET /rest/v1/combo_members': () => ({ json: [{ combo_code: 'ABCD', member_code: 'WXYZ' }] }),
+    'POST /rest/v1/rpc/admin_scouter_list': () => ({ json: [{ email: EVIL, name: EVIL, last_sign_in_at: null, sent: 1, approved: 0 }] }),
   }, { session: true });
   await adm.page.goto(`${APP}admin.html`);
   await adm.page.locator('#riders tbody a').waitFor();
+  await adm.page.locator('#scouters tbody tr').waitFor();
   assert.equal(await adm.page.inputValue('#s-name'), EVIL);
+  assert.ok((await adm.page.textContent('#scouters')).includes(EVIL));
   await adm.page.click('[data-edit-rider="1"]');            // values go into input fields
   assert.equal(await adm.page.inputValue('#f-name'), EVIL);
   await adm.page.getByRole('button', { name: 'Cancel' }).click();
-  await adm.page.click('[data-edit-bonus="ABCD"]');
-  assert.equal(await adm.page.inputValue('#f-description'), EVIL);
+  await adm.page.locator('[data-edit-scouter]').click();
+  assert.equal(await adm.page.inputValue('#f-name'), EVIL);
   await assertInert(adm.page, adm.errors);
+
+  // Bonuses page: bonus list, combos, scouter photos to review (scouter name, note), decided list (reasons)
+  const now = new Date().toISOString();
+  const bon = await newPage({
+    'POST /rest/v1/rpc/staff_role': () => ({ json: 'admin' }),
+    'GET /rest/v1/bonuses': () => ({ json: [{ code: 'ABCD', name: EVIL, points: 1, sort_order: 1, description: EVIL, ref_photo_path: null }] }),
+    'GET /rest/v1/combo_members': () => ({ json: [{ combo_code: 'ABCD', member_code: 'WXYZ' }] }),
+    'GET /rest/v1/ref_candidates': (c) => ({ json: [{ id: 'k1', bonus_code: 'ABCD', photo_path: 'ABCD/a.jpg', submitted_by: EVIL,
+      submitted_at: now, taken_at: now, note: EVIL, reason: EVIL, decided_by: EVIL, decided_at: now,
+      status: c.url.searchParams.get('status') === 'eq.pending' ? 'pending' : 'rejected' }] }),
+    'GET /rest/v1/scouters': () => ({ json: [{ email: EVIL, name: EVIL }] }),
+    'POST /storage/v1/object/sign/scout-photos': (c) => ({ json: c.json.paths.map((p) => ({ path: p, signedURL: `/object/sign/scout-photos/${p}?token=t`, error: null })) }),
+  }, { session: true });
+  await bon.page.goto(`${APP}bonuses.html`);
+  await bon.page.locator('[data-candidate="k1"]').waitFor();
+  assert.ok((await bon.page.textContent('#review')).includes(EVIL));
+  await bon.page.check('#show-decided');
+  assert.ok((await bon.page.textContent('#decided')).includes(EVIL));
+  await bon.page.getByRole('tab', { name: 'Combos', exact: true }).click();
+  await bon.page.getByRole('tab', { name: 'Bonuses', exact: true }).click();
+  await bon.page.click('[data-edit-bonus="ABCD"]');
+  assert.equal(await bon.page.inputValue('#f-description'), EVIL);
+  await assertInert(bon.page, bon.errors);
+
+  // Scout page: event name, scouter name, bonus names, descriptions, reasons, error messages
+  const sc = await newPage({
+    'POST /rest/v1/rpc/staff_role': () => ({ json: null }),
+    'POST /rest/v1/rpc/is_scouter': () => ({ json: true }),
+    'POST /rest/v1/rpc/scout_session': () => ({ json: { event_name: EVIL, me: { email: EVIL, name: EVIL }, bonuses: [
+      { code: 'ABCD', name: EVIL, points: 1, description: EVIL, done: false, ref_photo: null, waiting: 1,
+        mine: [{ status: 'rejected', submitted_at: now, photo_path: 'ABCD/a.jpg', reason: EVIL }] }] } }),
+    'POST /storage/v1/object/sign/scout-photos': () => ({ json: [] }),
+    'POST /storage/v1/object/scout-photos/': () => ({ json: { Key: 'x' } }),
+    'POST /rest/v1/rpc/scout_submit': () => ({ status: 400, json: { code: 'P0001', message: EVIL } }),
+    'POST /rest/v1/rpc/scout_leaderboard': () => ({ json: [{ finish: 1, name: EVIL, approved: 1, sent: 1 }] }),
+  }, { session: true });
+  await sc.page.goto(`${APP}scout.html`);
+  await sc.page.getByRole('tab', { name: 'Leader board' }).click();
+  await sc.page.locator('#board tr', { hasText: EVIL }).waitFor();
+  await sc.page.getByRole('tab', { name: /Needed/ }).click();
+  await sc.page.click('[data-code="ABCD"]');
+  await sc.page.locator('#b-history-list li').waitFor();
+  assert.ok((await sc.page.textContent('#b-history-list')).includes(EVIL));
+  await sc.page.setInputFiles('#photo', { name: 'p.png', mimeType: 'image/png',
+    buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64') });
+  await sc.page.click('#send-btn');
+  await sc.page.locator('#form-msg', { hasText: EVIL }).waitFor();
+  await assertInert(sc.page, sc.errors);
 
   const lb = await newPage({ 'POST /rest/v1/rpc/leaderboard': () => ({ json: [{ finish: 1, rider_number: 42, name: EVIL, score: 1, bonuses_counted: 1 }] }) });
   await lb.page.goto(`${APP}leaderboard.html`);

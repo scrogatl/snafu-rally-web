@@ -9,6 +9,8 @@
 --   claims         one row per submission attempt; status pending / approved / denied
 --   claim_events   audit log of every insert and status change (written by trigger)
 --   scorers        email addresses allowed to use the scorer pages; is_admin also allows the admin page
+--   scouters       email addresses of volunteers who take the bonus reference photos before the rally
+--   ref_candidates one row per scouter photo; an admin approves one to make it the reference photo
 --
 -- Riders never log in. Every rider action goes through a function that takes
 -- their token, so the anon key alone cannot read or change anything else.
@@ -116,6 +118,39 @@ create table if not exists claim_events (
 );
 create index if not exists claim_events_claim_idx on claim_events (claim_id, at);
 
+-- Scouters visit bonus locations before the rally and send reference photo candidates.
+-- Admins add them on the admin page; they sign in with an emailed link like scorers.
+create table if not exists scouters (
+  email         text primary key check (email = lower(email)),
+  name          text not null check (length(trim(name)) > 0),
+  created_at    timestamptz not null default now()
+);
+
+-- closed = no longer needed: another photo became the reference photo, or this one was replaced
+do $$ begin
+  create type ref_status as enum ('pending', 'approved', 'rejected', 'closed');
+exception when duplicate_object then null; end $$;
+
+create table if not exists ref_candidates (
+  id            uuid primary key default gen_random_uuid(),
+  client_id     uuid unique,                       -- set by the phone, makes retries safe
+  bonus_code    text not null references bonuses(code) on update cascade on delete cascade,
+  photo_path    text not null,                     -- object path in the private "scout-photos" bucket
+  ref_path      text,                              -- public copy in "bonus-photos", set when approved
+  note          text check (length(note) <= 500),
+  taken_at      timestamptz,                       -- photo file time reported by the phone
+  submitted_by  text not null,                     -- scouter email
+  submitted_at  timestamptz not null default now(),
+  status        ref_status not null default 'pending',
+  decided_by    text,
+  decided_at    timestamptz,
+  reason        text check (length(reason) <= 500)
+);
+create index if not exists ref_candidates_bonus_idx on ref_candidates (bonus_code, status);
+-- One waiting photo per scouter per bonus
+create unique index if not exists ref_candidates_one_pending
+  on ref_candidates (bonus_code, submitted_by) where status = 'pending';
+
 -- ---------------------------------------------------------------------------
 -- Helpers
 -- ---------------------------------------------------------------------------
@@ -138,6 +173,11 @@ $$;
 create or replace function staff_role() returns text
 language sql stable security definer set search_path = public as $$
   select case when is_admin then 'admin' else 'scorer' end from scorers where email = current_email()
+$$;
+
+create or replace function is_scouter() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from scouters where email = current_email())
 $$;
 
 -- Used by the storage upload policy: the first folder of an upload path must be a real rider token
@@ -598,6 +638,200 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------------
+-- Scouters: reference photo candidates
+--   A bonus needs a reference photo when points >= 0, it is not a combo, and ref_photo_path is null.
+--   Scouter photos stay private (bucket "scout-photos") until an admin approves one; the admin page
+--   then copies it into the public "bonus-photos" bucket and admin_decide_ref points the bonus at it.
+-- ---------------------------------------------------------------------------
+create or replace function require_scouter() returns void
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if not is_scouter() then
+    raise exception 'Not authorized. Your email is not on the scouter list.' using errcode = '42501';
+  end if;
+end $$;
+
+-- Storage read rule: a scouter may read only the photos they sent
+create or replace function scout_owns_photo(p_path text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from ref_candidates where photo_path = p_path and submitted_by = current_email())
+$$;
+
+-- When a bonus gets a different reference photo (approved candidate or admin upload), close what is
+-- no longer needed. Removing the photo leaves waiting candidates waiting (they are wanted again).
+create or replace function bonuses_ref_photo_changed() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.ref_photo_path is distinct from old.ref_photo_path then
+    update ref_candidates
+       set status = 'closed', decided_by = coalesce(current_email(), 'system'), decided_at = now()
+     where bonus_code = new.code and status = 'approved' and ref_path is distinct from new.ref_photo_path;
+    if new.ref_photo_path is not null then
+      update ref_candidates
+         set status = 'closed', decided_by = coalesce(current_email(), 'system'), decided_at = now(),
+             reason = 'Another photo was chosen as the reference photo.'
+       where bonus_code = new.code and status = 'pending';
+    end if;
+  end if;
+  return null;
+end $$;
+
+drop trigger if exists bonuses_ref_photo_changed on bonuses;
+create trigger bonuses_ref_photo_changed after update of ref_photo_path on bonuses
+  for each row execute function bonuses_ref_photo_changed();
+
+create or replace function scout_session() returns json
+language plpgsql stable security definer set search_path = public as $$
+declare me scouters;
+begin
+  perform require_scouter();
+  select * into me from scouters where email = current_email();
+  return json_build_object(
+    'event_name', (select event_name from settings where id = 1),
+    'me', json_build_object('email', me.email, 'name', me.name),
+    'bonuses', coalesce((
+      select json_agg(json_build_object(
+               'code', b.code, 'name', b.name, 'points', b.points, 'description', b.description,
+               'done', b.ref_photo_path is not null,
+               'ref_photo', b.ref_photo_path,
+               -- Photos waiting for review from anyone (other scouters' photos are never shown)
+               'waiting', (select count(*) from ref_candidates c where c.bonus_code = b.code and c.status = 'pending'),
+               'mine', coalesce((
+                 select json_agg(json_build_object(
+                          'status', c.status, 'submitted_at', c.submitted_at,
+                          'photo_path', c.photo_path, 'reason', c.reason)
+                        order by c.submitted_at desc)
+                 from ref_candidates c where c.bonus_code = b.code and c.submitted_by = me.email), '[]'::json))
+             order by b.sort_order nulls last, b.code)
+      from bonuses b where b.points >= 0 and not is_combo(b.code)), '[]'::json)
+  );
+end $$;
+
+create or replace function scout_submit(
+  p_client_id uuid, p_bonus_code text, p_photo_path text,
+  p_note text default null, p_taken_at timestamptz default null
+) returns json
+language plpgsql volatile security definer set search_path = public as $$
+declare
+  b bonuses; existing ref_candidates; new_id uuid;
+  v_me text := current_email();
+  v_code text := upper(trim(coalesce(p_bonus_code, '')));
+begin
+  perform require_scouter();
+
+  -- Retry of a submission that already went through: return the original
+  if p_client_id is not null then
+    select * into existing from ref_candidates where client_id = p_client_id;
+    if found then
+      if existing.submitted_by <> v_me then
+        raise exception 'Duplicate submission id.' using errcode = 'P0001';
+      end if;
+      return json_build_object('candidate_id', existing.id, 'status', existing.status, 'duplicate', true);
+    end if;
+  end if;
+
+  select * into b from bonuses where code = v_code;
+  if not found then
+    raise exception 'Unknown bonus code %.', v_code using errcode = 'P0001';
+  end if;
+  if b.points < 0 or is_combo(v_code) then
+    raise exception 'Bonus % does not need a reference photo.', v_code using errcode = 'P0001';
+  end if;
+  if b.ref_photo_path is not null then
+    raise exception 'Bonus % already has an approved reference photo. Thanks - pick another one.', v_code
+      using errcode = 'P0001';
+  end if;
+  -- Exactly <CODE>/<file name>.<ext>: this bonus's folder, no sub folders, no "../" tricks
+  if coalesce(p_photo_path, '') !~ ('^' || v_code || '/[0-9A-Za-z_-]+\.[A-Za-z0-9]{1,5}$') then
+    raise exception 'Photo is not in the folder for bonus %.', v_code using errcode = 'P0001';
+  end if;
+  if exists (select 1 from ref_candidates
+             where bonus_code = v_code and submitted_by = v_me and status = 'pending') then
+    raise exception 'Your photo for % is already waiting for review.', v_code using errcode = 'P0001';
+  end if;
+
+  insert into ref_candidates (client_id, bonus_code, photo_path, note, taken_at, submitted_by)
+  values (p_client_id, v_code, p_photo_path, nullif(trim(p_note), ''), p_taken_at, v_me)
+  returning id into new_id;
+  return json_build_object('candidate_id', new_id, 'status', 'pending', 'duplicate', false);
+end $$;
+
+-- Approve or reject a scouter photo (bonuses page). To approve, the page first copies the photo into
+-- the public "bonus-photos" bucket and passes that path. Returns the replaced reference photo path
+-- (old_path) so the page can delete that file.
+create or replace function admin_decide_ref(
+  p_candidate_id uuid, p_approve boolean, p_reason text default null, p_ref_path text default null
+) returns json
+language plpgsql volatile security definer set search_path = public as $$
+declare c ref_candidates; v_old text;
+begin
+  perform require_admin();
+  select * into c from ref_candidates where id = p_candidate_id for update;
+  if not found then raise exception 'Photo not found.' using errcode = 'P0001'; end if;
+  if c.status <> 'pending' then
+    raise exception 'This photo was already decided.' using errcode = 'P0001';
+  end if;
+
+  if not coalesce(p_approve, false) then
+    if nullif(trim(p_reason), '') is null then
+      raise exception 'Enter a reason to reject.' using errcode = 'P0001';
+    end if;
+    update ref_candidates set status = 'rejected', reason = trim(p_reason),
+           decided_by = current_email(), decided_at = now()
+     where id = c.id;
+    return json_build_object('status', 'rejected', 'old_path', null);
+  end if;
+
+  if coalesce(p_ref_path, '') !~ ('^' || c.bonus_code || '/[0-9A-Za-z_-]+\.[A-Za-z0-9]{1,5}$')
+     or not exists (select 1 from storage.objects where bucket_id = 'bonus-photos' and name = p_ref_path) then
+    raise exception 'Copy the photo to the reference photos first.' using errcode = 'P0001';
+  end if;
+  select ref_photo_path into v_old from bonuses where code = c.bonus_code;
+  update ref_candidates set status = 'approved', ref_path = p_ref_path, reason = nullif(trim(p_reason), ''),
+         decided_by = current_email(), decided_at = now()
+   where id = c.id;
+  update bonuses set ref_photo_path = p_ref_path where code = c.bonus_code;   -- trigger closes the rest
+  return json_build_object('status', 'approved', 'old_path', v_old);
+end $$;
+
+-- Scouters with their last sign-in and photo counts (admin page)
+create or replace function admin_scouter_list() returns table (
+  email text, name text, last_sign_in_at timestamptz, sent bigint, approved bigint
+)
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform require_admin();
+  return query
+    select s.email, s.name,
+           (select max(u.last_sign_in_at) from auth.users u where lower(u.email) = s.email),
+           (select count(*) from ref_candidates c where c.submitted_by = s.email),
+           (select count(*) from ref_candidates c where c.submitted_by = s.email and c.ref_path is not null)
+    from scouters s order by s.name, s.email;
+end $$;
+
+-- Scouter leader board (scout page): one point per photo an admin approved. ref_path is set only on
+-- approval, so a photo that was approved and later replaced still counts. Names only, no emails.
+-- Scouters and admins only; it is not the rider leader board.
+create or replace function scout_leaderboard() returns table (
+  finish bigint, name text, approved bigint, sent bigint
+)
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if not (is_scouter() or is_admin()) then
+    raise exception 'Not authorized. Your email is not on the scouter list.' using errcode = '42501';
+  end if;
+  return query
+    with t as (
+      select s.name,
+             (select count(*) from ref_candidates c where c.submitted_by = s.email and c.ref_path is not null) as approved,
+             (select count(*) from ref_candidates c where c.submitted_by = s.email) as sent
+      from scouters s
+    )
+    select rank() over (order by t.approved desc), t.name, t.approved, t.sent
+    from t order by 1, t.name;
+end $$;
+
+-- ---------------------------------------------------------------------------
 -- Row level security: scorers read everything, admins change the event setup, anon sees nothing
 -- ---------------------------------------------------------------------------
 alter table settings      enable row level security;
@@ -607,6 +841,8 @@ alter table bonuses       enable row level security;
 alter table combo_members enable row level security;
 alter table claims        enable row level security;
 alter table claim_events  enable row level security;
+alter table scouters       enable row level security;
+alter table ref_candidates enable row level security;
 
 -- Event setup: every scorer reads it (the review page needs riders and bonuses), only admins change it
 drop policy if exists scorer_all on settings;
@@ -635,6 +871,12 @@ drop policy if exists scorer_read on claims;
 create policy scorer_read on claims       for select to authenticated using (is_scorer());
 drop policy if exists scorer_read on claim_events;
 create policy scorer_read on claim_events for select to authenticated using (is_scorer());
+-- Scouters list: admins only. Scouter photos: admins read; changes only through scout_submit / admin_decide_ref.
+-- Scouters themselves get no table access; they see everything through scout_session.
+drop policy if exists admin_all on scouters;
+create policy admin_all on scouters        for all to authenticated using (is_admin()) with check (is_admin());
+drop policy if exists admin_read on ref_candidates;
+create policy admin_read on ref_candidates for select to authenticated using (is_admin());
 -- Claims change only through scorer_decide / scorer_add_claim / rider_submit (status rules + audit)
 
 -- Table and view access
@@ -646,6 +888,8 @@ revoke all on all tables in schema public from anon, authenticated;
 revoke all on all sequences in schema public from anon, authenticated;
 grant select, insert, update, delete on settings, riders, bonuses, combo_members to authenticated;
 grant select on scorers, claims, claim_events to authenticated;
+grant select, insert, update, delete on scouters to authenticated;
+grant select on ref_candidates to authenticated;
 grant select on approved_direct, approved_effective, rider_scores, claims_detail,
                 claim_activity, rider_activity to authenticated;
 grant usage, select on sequence riders_id_seq to authenticated;   -- admin page adds riders
@@ -674,6 +918,14 @@ grant execute on function require_scorer()                                      
 grant execute on function require_admin()                                           to authenticated;
 grant execute on function admin_delete_all(text, text)                              to authenticated;
 grant execute on function admin_set_combo(text, text[])                             to authenticated;
+grant execute on function is_scouter()                                              to anon, authenticated;
+grant execute on function scout_owns_photo(text)                                    to anon, authenticated;
+grant execute on function require_scouter()                                         to authenticated;
+grant execute on function scout_session()                                           to authenticated;
+grant execute on function scout_submit(uuid, text, text, text, timestamptz)         to authenticated;
+grant execute on function admin_decide_ref(uuid, boolean, text, text)               to authenticated;
+grant execute on function admin_scouter_list()                                      to authenticated;
+grant execute on function scout_leaderboard()                                       to authenticated;
 
 -- ---------------------------------------------------------------------------
 -- Photo storage: private bucket "claims"
@@ -722,3 +974,26 @@ create policy admin_ref_read on storage.objects for select to authenticated
 drop policy if exists admin_ref_delete on storage.objects;
 create policy admin_ref_delete on storage.objects for delete to authenticated
   using (bucket_id = 'bonus-photos' and public.is_admin());
+
+-- ---------------------------------------------------------------------------
+-- Scouter photos: private bucket "scout-photos"
+--   Scouters upload candidates to <CODE>/<file> and read back only the ones they sent.
+--   Admins read all of them. Nobody may overwrite or delete one. On approval the admin page copies
+--   the file into "bonus-photos", so unapproved photos are never public.
+-- ---------------------------------------------------------------------------
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('scout-photos', 'scout-photos', false, 10485760,
+        array['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif'])
+on conflict (id) do nothing;
+
+drop policy if exists scouter_upload on storage.objects;
+create policy scouter_upload on storage.objects for insert to authenticated
+  with check (bucket_id = 'scout-photos'
+              and name ~ '^([A-Z]{4}|[A-Z]{3}[0-9])/[0-9A-Za-z_-]+\.[A-Za-z0-9]{1,5}$'
+              and public.is_scouter());
+drop policy if exists scouter_read_own on storage.objects;
+create policy scouter_read_own on storage.objects for select to authenticated
+  using (bucket_id = 'scout-photos' and public.scout_owns_photo(name));
+drop policy if exists admin_scout_read on storage.objects;
+create policy admin_scout_read on storage.objects for select to authenticated
+  using (bucket_id = 'scout-photos' and public.is_admin());

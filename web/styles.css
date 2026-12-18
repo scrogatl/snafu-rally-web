@@ -119,6 +119,10 @@ dialog.compare { width: min(1100px, 96vw); padding: 16px; }
 .compare-photos img { width: 100%; max-width: 100%; max-height: 60vh; object-fit: contain; border-radius: 8px; background: var(--bg); }
 .compare-photos .nophoto { min-height: 160px; border-radius: 8px; background: var(--bg); display: grid; place-items: center; color: var(--muted); text-align: center; padding: 12px; }
 @media (max-width: 640px) { .compare-photos { grid-template-columns: 1fr; } }
+.bonus-btn.done { opacity: 0.7; }
+.review-group { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 12px; }
+.review-group:first-child { border-top: 0; margin-top: 0; padding-top: 0; }
+.review-item { display: flex; flex-direction: column; gap: 8px; padding: 10px 0; }
 button.open-claim { padding: 0; text-align: left; color: inherit; font-weight: inherit; }
 .claim img { cursor: pointer; }
 table.data img.thumb { cursor: pointer; }

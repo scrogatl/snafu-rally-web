@@ -8,6 +8,7 @@ export const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
 });
 export const BUCKET = 'claims';            // claim photos (private)
 export const REF_BUCKET = 'bonus-photos';  // bonus reference photos (public link, admins upload)
+export const SCOUT_BUCKET = 'scout-photos'; // scouter photos waiting for review (private)
 
 // Link to a bonus reference photo, or '' when the bonus has none
 export const refPhotoUrl = (path) => (path ? sb.storage.from(REF_BUCKET).getPublicUrl(path).data.publicUrl : '');
@@ -72,20 +73,23 @@ export const newId = () => (crypto.randomUUID ? crypto.randomUUID()
   : '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, (c) =>
       (c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (c / 4)))).toString(16)));
 
-// Scorer login helpers. role: 'admin' (scorer + admin page), 'scorer' (review only) or null.
+// Staff login helpers. role: 'admin' (scorer + admin pages), 'scorer' (review only) or null.
+// isScouter: on the scouter list (scout page); independent of the scorer role.
 export async function currentScorer() {
   const { data: { session } } = await sb.auth.getSession();
-  if (!session) return { session: null, role: null, isScorer: false, isAdmin: false };
-  const { data, error } = await sb.rpc('staff_role');
-  if (error) throw error;
-  const role = data || null;
-  return { session, role, isScorer: !!role, isAdmin: role === 'admin' };
+  if (!session) return { session: null, role: null, isScorer: false, isAdmin: false, isScouter: false };
+  const [r, s] = await Promise.all([sb.rpc('staff_role'), sb.rpc('is_scouter')]);
+  if (r.error) throw r.error;
+  const role = r.data || null;
+  // A failed is_scouter call (say, the site deployed before the database was updated) only means
+  // "not a scouter", so the scorer and admin pages keep working
+  return { session, role, isScorer: !!role, isAdmin: role === 'admin', isScouter: !s.error && s.data === true };
 }
 
-export function renderLogin(container, onDone) {
+export function renderLogin(container, onDone, title = 'Scorer sign in') {
   container.innerHTML = `
     <div class="card">
-      <h2>Scorer sign in</h2>
+      <h2>${esc(title)}</h2>
       <p>Enter your email. We will send you a sign-in link.</p>
       <form id="login-form" class="stack">
         <input type="email" id="login-email" required placeholder="you@example.com" autocomplete="email">
@@ -106,12 +110,15 @@ export function renderLogin(container, onDone) {
   sb.auth.onAuthStateChange((event) => { if (event === 'SIGNED_IN') onDone?.(); });
 }
 
-// Links for the signed-in person (who = currentScorer()): Admin only for admins
+// Links for the signed-in person (who = currentScorer()): Admin and Bonuses only for admins, Scout for scouters.
+// Someone who is only a scouter does not get the rider leader board link: their board is on the scout page.
 export function navBar(active, who = {}) {
+  const scouterOnly = who.isScouter && !who.isScorer;
   const links = [
     ...(who.isScorer ? [['scorer.html', 'Review'], ['activity.html', 'Activity']] : []),
-    ...(who.isAdmin ? [['admin.html', 'Admin']] : []),
-    ['leaderboard.html', 'Leader board']];
+    ...(who.isScouter ? [['scout.html', 'Scout']] : []),
+    ...(who.isAdmin ? [['admin.html', 'Admin'], ['bonuses.html', 'Bonuses']] : []),
+    ...(scouterOnly ? [] : [['leaderboard.html', 'Leader board']])];
   return `<nav class="nav">${links.map(([href, label]) =>
     `<a href="${href}" class="${active === href ? 'active' : ''}">${label}</a>`).join('')}
     ${who.session ? '<button type="button" class="link" id="sign-out">Sign out</button>' : ''}</nav>`;

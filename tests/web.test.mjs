@@ -365,6 +365,30 @@ test('scorer: signed-out user gets the email login; non-scorer is told so', asyn
   await other.page.getByText('is not on the scorer list').waitFor();
 });
 
+// Fake backend for bonuses.html: three bonuses (ARSN a combo), two scouter photos waiting for ABCD
+const BONUS_PAGE = (extra = {}) => ({
+  'POST /rest/v1/rpc/staff_role': () => ({ json: 'admin' }),
+  'GET /rest/v1/bonuses': () => ({ json: [
+    { code: 'ABCD', name: 'Old mill', points: 100, sort_order: 1, description: 'The wheel', ref_photo_path: null },
+    { code: 'WXYZ', name: 'Covered bridge', points: 50, sort_order: 2, description: null, ref_photo_path: 'WXYZ/old.jpg' },
+    { code: 'ARSN', name: 'Mill + bridge', points: 25, sort_order: 3, description: null, ref_photo_path: null },
+    { code: 'LAT1', name: 'Late', points: -25, sort_order: 4, description: null, ref_photo_path: null }] }),
+  'GET /rest/v1/combo_members': () => ({ json: [{ combo_code: 'ARSN', member_code: 'ABCD' }, { combo_code: 'ARSN', member_code: 'WXYZ' }] }),
+  'GET /rest/v1/ref_candidates': (c) => ({ json: c.url.searchParams.get('status') === 'eq.pending' ? [
+    { id: 'k1', bonus_code: 'ABCD', photo_path: 'ABCD/a.jpg', submitted_by: 'scout@example.com', submitted_at: new Date().toISOString(),
+      taken_at: null, note: 'From the bridge', status: 'pending' },
+    { id: 'k2', bonus_code: 'WXYZ', photo_path: 'WXYZ/b.jpg', submitted_by: 'other@example.com', submitted_at: new Date().toISOString(),
+      taken_at: null, note: null, status: 'pending' }] : [
+    { id: 'k0', bonus_code: 'ABCD', photo_path: 'ABCD/z.jpg', submitted_by: 'scout@example.com', status: 'rejected',
+      decided_by: 'admin@example.com', decided_at: new Date().toISOString(), reason: 'Too dark' }] }),
+  'GET /rest/v1/scouters': () => ({ json: [{ email: 'scout@example.com', name: 'Sam Scout' }] }),
+  'POST /storage/v1/object/sign/scout-photos': (c) => ({ json: c.json.paths.map((p) => ({ path: p, signedURL: `/object/sign/scout-photos/${p}?token=t`, error: null })) }),
+  'GET /storage/v1/object/sign/scout-photos/': servePng,
+  'GET /storage/v1/object/public/bonus-photos/': servePng,
+  'POST /rest/v1/bonuses': () => ({ status: 201, json: [] }),
+  ...extra,
+});
+
 test('admin: CSV import validates, then upserts riders with the sheet column names', async () => {
   const { page, calls, errors } = await newPage({
     'POST /rest/v1/rpc/staff_role': () => ({ json: 'admin' }),
@@ -377,7 +401,8 @@ test('admin: CSV import validates, then upserts riders with the sheet column nam
   await page.locator('#riders tbody a').waitFor();
   assert.equal(await page.inputValue('#s-name'), 'SNAFU Test Rally');
   assert.match(await page.getAttribute('#riders tbody a', 'href'), new RegExp(`rider\\.html\\?t=${TOKEN}$`));
-  assert.deepEqual(await navLinks(page), ['Review', 'Activity', 'Admin', 'Leader board']);
+  assert.deepEqual(await navLinks(page), ['Review', 'Activity', 'Admin', 'Bonuses', 'Leader board']);
+  assert.equal(await page.locator('[data-kind="bonuses"]').count(), 0, 'bonus import moved to the Bonuses page');
 
   const csv = 'Rider Number,Name,Email\n42,Jane Smith,JANE@example.com\n7,Bob Jones,\n\n';
   await page.setInputFiles('[data-kind="riders"]', { name: 'riders.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
@@ -391,12 +416,24 @@ test('admin: CSV import validates, then upserts riders with the sheet column nam
     { rider_number: 7, name: 'Bob Jones', email: null },
   ]);
 
-  const bad = 'Bonus ID,POINTS\nABCD,100\nAB12,50\nWXYZ,lots\n';
-  await page.setInputFiles('[data-kind="bonuses"]', { name: 'b.csv', mimeType: 'text/csv', buffer: Buffer.from(bad) });
-  await page.getByText(/"AB12" is not 4 letters/).waitFor();
-  assert.ok(await page.getByText(/points "lots"/).isVisible());
-  assert.equal(await page.isDisabled('[data-import="bonuses"]'), true);
   assert.deepEqual(errors, []);
+
+  // Bonus and combo import live on the Bonuses page
+  const b = await newPage({ ...BONUS_PAGE() }, { session: true });
+  await b.page.goto(`${APP}bonuses.html`);
+  await b.page.getByRole('tab', { name: 'Import', exact: true }).click();
+  const bad = 'Bonus ID,POINTS\nABCD,100\nAB12,50\nWXYZ,lots\n';
+  await b.page.setInputFiles('[data-kind="bonuses"]', { name: 'b.csv', mimeType: 'text/csv', buffer: Buffer.from(bad) });
+  await b.page.getByText(/"AB12" is not 4 letters/).waitFor();
+  assert.ok(await b.page.getByText(/points "lots"/).isVisible());
+  assert.equal(await b.page.isDisabled('[data-import="bonuses"]'), true);
+  const good = 'Bonus ID,POINTS,Name\nABCD,100,Old mill\n';
+  await b.page.setInputFiles('[data-kind="bonuses"]', { name: 'b.csv', mimeType: 'text/csv', buffer: Buffer.from(good) });
+  await b.page.getByText('1 rows look good').waitFor();
+  await b.page.click('[data-import="bonuses"]');
+  await b.page.getByText('Imported 1 bonuses.').waitFor();
+  assert.equal(b.calls.find((c) => c.key === 'POST /rest/v1/bonuses').url.searchParams.get('on_conflict'), 'code');
+  assert.deepEqual(b.errors, []);
 });
 
 test('leader board renders scores', async () => {
@@ -498,11 +535,62 @@ test('admin page is for admins only', async () => {
   assert.equal(await page.locator('#settings').count(), 0);
 });
 
-test('admin: edit riders, bonuses with a reference photo, combos; delete all', async () => {
+test('admin: edit riders and scouters; delete all', async () => {
   const { page, calls, errors } = await newPage({
     'POST /rest/v1/rpc/staff_role': () => ({ json: 'admin' }),
     'GET /rest/v1/settings': () => ({ json: { id: 1, event_name: 'SNAFU Test Rally', max_attempts: 3, claims_open: true } }),
     'GET /rest/v1/riders': () => ({ json: [{ id: 1, rider_number: 42, name: 'Jane Smith', email: 'jane@example.com', token: TOKEN }] }),
+    'POST /rest/v1/rpc/admin_scouter_list': () => ({ json: [
+      { email: 'scout@example.com', name: 'Sam Scout', last_sign_in_at: null, sent: 3, approved: 1 }] }),
+    'POST /rest/v1/scouters': () => ({ status: 409, json: { code: '23505', message: 'duplicate key value violates unique constraint' } }),
+    'DELETE /rest/v1/scouters': () => ({ status: 204 }),
+    'PATCH /rest/v1/riders': () => ({ status: 204 }),
+    'POST /rest/v1/rpc/admin_delete_all': () => ({ json: 1 }),
+  }, { session: true });
+  page.on('dialog', (d) => d.accept());   // "Are you sure?" prompts
+  await page.goto(`${APP}admin.html`);
+  await page.locator('#scouters tbody', { hasText: 'Sam Scout' }).waitFor();
+  assert.equal(await page.locator('#bonuses, #combos').count(), 0, 'bonuses and combos moved to the Bonuses page');
+  const edit = page.locator('#edit');
+
+  // Rider: edit the name
+  await page.click('[data-edit-rider="1"]');
+  await edit.locator('#f-name').fill('Jane Q Smith');
+  await edit.getByRole('button', { name: 'Save' }).click();
+  await edit.waitFor({ state: 'hidden' });
+  const pr = calls.find((c) => c.key === 'PATCH /rest/v1/riders');
+  assert.equal(pr.url.searchParams.get('id'), 'eq.1');
+  assert.deepEqual(pr.json, { rider_number: 42, name: 'Jane Q Smith', email: 'jane@example.com' });
+
+  // Scouters: list shows counts and "never"; add (lower-cased email); duplicate explained; remove
+  const row = await page.locator('#scouters tbody tr').first().textContent();
+  assert.match(row, /scout@example\.com/);
+  assert.match(row, /never/);
+  await page.click('[data-add="scouter"]');
+  await edit.locator('#f-email').fill('Scout@Example.com');
+  await edit.locator('#f-name').fill('Sam Again');
+  await edit.getByRole('button', { name: 'Save' }).click();
+  await edit.getByText('scout@example.com is already used.').waitFor();
+  assert.deepEqual(calls.find((c) => c.key === 'POST /rest/v1/scouters').json, { email: 'scout@example.com', name: 'Sam Again' });
+  await edit.getByRole('button', { name: 'Cancel' }).click();
+  await page.click('[data-del-scouter="scout@example.com"]');
+  await page.getByText('Removed scouter scout@example.com.').waitFor();
+  assert.equal(calls.find((c) => c.key === 'DELETE /rest/v1/scouters').url.searchParams.get('email'), 'eq.scout@example.com');
+
+  // Delete all riders
+  await page.selectOption('#del-what', 'riders');
+  assert.equal(await page.getAttribute('#del-confirm', 'placeholder'), 'Type DELETE ALL RIDERS');
+  await page.fill('#del-confirm', 'DELETE ALL RIDERS');
+  await page.getByRole('button', { name: 'Delete all riders' }).click();
+  await page.getByText('Deleted 1 rider.').waitFor();
+  assert.deepEqual(calls.find((c) => c.key === 'POST /rest/v1/rpc/admin_delete_all').json,
+    { p_what: 'riders', p_confirm: 'DELETE ALL RIDERS' });
+  assert.deepEqual(errors, []);
+});
+
+test('bonuses page: edit bonuses with a reference photo, combos; photo status column', async () => {
+  const { page, calls, errors } = await newPage({
+    ...BONUS_PAGE(),
     'GET /rest/v1/bonuses': () => ({ json: [
       { code: 'ABCD', name: 'Old mill', points: 100, sort_order: 1, description: null, ref_photo_path: null },
       { code: 'WXYZ', name: 'Covered bridge', points: 50, sort_order: 2, description: null, ref_photo_path: 'WXYZ/old.jpg' },
@@ -516,21 +604,23 @@ test('admin: edit riders, bonuses with a reference photo, combos; delete all', a
     'POST /storage/v1/object/bonus-photos/': () => ({ json: { Key: 'bonus-photos/x' } }),
     'DELETE /storage/v1/object/bonus-photos': () => ({ json: [] }),
     'POST /rest/v1/rpc/admin_set_combo': () => ({ json: 3 }),
-    'POST /rest/v1/rpc/admin_delete_all': () => ({ json: 1 }),
   }, { session: true });
   page.on('dialog', (d) => d.accept());   // "Are you sure?" prompts
-  await page.goto(`${APP}admin.html`);
+  await page.goto(`${APP}bonuses.html`);
+  await page.getByRole('tab', { name: 'Combos', exact: true }).click();
   await page.locator('#combos tbody', { hasText: 'ABCD, WXYZ' }).waitFor();
+  await page.getByRole('tab', { name: 'Bonuses', exact: true }).click();
   const edit = page.locator('#edit');
 
-  // Rider: edit the name
-  await page.click('[data-edit-rider="1"]');
-  await edit.locator('#f-name').fill('Jane Q Smith');
-  await edit.getByRole('button', { name: 'Save' }).click();
-  await edit.waitFor({ state: 'hidden' });
-  const pr = calls.find((c) => c.key === 'PATCH /rest/v1/riders');
-  assert.equal(pr.url.searchParams.get('id'), 'eq.1');
-  assert.deepEqual(pr.json, { rider_number: 42, name: 'Jane Q Smith', email: 'jane@example.com' });
+  // Photo status: needed / waiting / approved / not needed for combos and penalties
+  const status = async (code) => page.locator('#bonuses tbody tr', { hasText: code }).locator('td').first().textContent();
+  assert.match(await status('ABCD'), /1 waiting/);
+  assert.match(await status('WXYZ'), /Approved/);
+  assert.match(await status('ARSN'), /not needed/);
+  assert.equal(await page.textContent('#progress'), '1 of 2 bonuses have a reference photo.');
+  await page.check('#needs-only');
+  assert.equal(await page.locator('#bonuses tbody tr').count(), 1);
+  await page.uncheck('#needs-only');
 
   // Bonus: replace the reference photo (shrunk, uploaded, old file removed)
   await page.click('[data-edit-bonus="WXYZ"]');
@@ -562,23 +652,231 @@ test('admin: edit riders, bonuses with a reference photo, combos; delete all', a
   await page.locator('#bonuses-msg', { hasText: 'Bonus ABCD has claims' }).waitFor();
 
   // Combo: members typed in any case, commas or spaces
+  await page.getByRole('tab', { name: 'Combos', exact: true }).click();
   await page.click('[data-edit-combo="ARSN"]');
   await edit.locator('#f-members').fill('abcd wxyz, abc1');
   await edit.getByRole('button', { name: 'Save' }).click();
   await edit.waitFor({ state: 'hidden' });
   assert.deepEqual(calls.find((c) => c.key === 'POST /rest/v1/rpc/admin_set_combo').json,
     { p_combo: 'ARSN', p_members: ['ABCD', 'WXYZ', 'ABC1'] });
-
-  // Delete all riders
-  await page.selectOption('#del-what', 'riders');
-  assert.equal(await page.getAttribute('#del-confirm', 'placeholder'), 'Type DELETE ALL RIDERS');
-  await page.fill('#del-confirm', 'DELETE ALL RIDERS');
-  await page.getByRole('button', { name: 'Delete all riders' }).click();
-  await page.getByText('Deleted 1 rider.').waitFor();
-  assert.deepEqual(calls.find((c) => c.key === 'POST /rest/v1/rpc/admin_delete_all').json,
-    { p_what: 'riders', p_confirm: 'DELETE ALL RIDERS' });
-  if (process.env.SHOTS) { await page.setViewportSize({ width: 1200, height: 900 }); await page.screenshot({ path: 'tmp/admin.png', fullPage: true }); }
+  if (process.env.SHOTS) { await page.setViewportSize({ width: 1200, height: 900 }); await page.screenshot({ path: 'tmp/bonuses.png', fullPage: true }); }
   assert.deepEqual(errors, []);
+});
+
+test('bonuses page: review scouter photos; reject needs a reason; approve copies the photo, then deletes the replaced one', async () => {
+  const { page, calls, errors } = await newPage(BONUS_PAGE({
+    'GET /storage/v1/object/scout-photos/': servePng,                      // download of the private photo
+    'POST /storage/v1/object/bonus-photos/': () => ({ json: { Key: 'bonus-photos/x' } }),
+    'DELETE /storage/v1/object/bonus-photos': () => ({ json: [] }),
+    'POST /rest/v1/rpc/admin_decide_ref': (c) => ({ json: c.json.p_approve ? { status: 'approved', old_path: 'WXYZ/old.jpg' } : { status: 'rejected', old_path: null } }),
+  }), { session: true });
+  const confirms = [];
+  page.on('dialog', (d) => { confirms.push(d.message()); d.accept(); });
+  await page.goto(`${APP}bonuses.html`);
+  await page.locator('[data-candidate="k1"]').waitFor();
+  assert.match(await page.textContent('#tabs'), /Photos to review \(2\)/);
+  const k1 = page.locator('[data-candidate="k1"]');
+  assert.match(await k1.textContent(), /Sam Scout \(scout@example\.com\)/);
+  assert.match(await k1.textContent(), /Note: From the bridge/);
+  assert.equal(await k1.locator('img[alt^="Scouter photo"]').count(), 1);
+  assert.match(await k1.textContent(), /None yet/);
+  const k2 = page.locator('[data-candidate="k2"]');
+  assert.equal(await k2.locator('img[alt^="Current reference photo"]').count(), 1);
+  // Decided list
+  await page.check('#show-decided');
+  assert.match(await page.textContent('#decided'), /Too dark/);
+
+  // Reject without a reason: warned, nothing sent
+  await k1.getByRole('button', { name: 'Reject' }).click();
+  await k1.getByText('Enter a reason to reject.').waitFor();
+  assert.equal(calls.filter((c) => c.key === 'POST /rest/v1/rpc/admin_decide_ref').length, 0);
+  await k1.locator('[data-reason]').fill('Wrong building');
+  await k1.getByRole('button', { name: 'Reject' }).click();
+  await page.getByText('Rejected a photo for ABCD.').waitFor();
+  assert.deepEqual(calls.find((c) => c.key === 'POST /rest/v1/rpc/admin_decide_ref').json,
+    { p_candidate_id: 'k1', p_approve: false, p_reason: 'Wrong building' });
+
+  // Approve over an existing photo: confirm, copy into bonus-photos, decide with that path, delete the old file
+  await page.locator('[data-candidate="k2"]').getByRole('button', { name: 'Approve' }).click();
+  await page.getByText('Approved the photo for WXYZ.').waitFor();
+  assert.match(confirms.join('\n'), /Replace the current reference photo for WXYZ\?/);
+  assert.ok(calls.some((c) => c.key === 'GET /storage/v1/object/scout-photos/WXYZ/b.jpg'), 'downloads the private photo');
+  const up = calls.find((c) => c.key.startsWith('POST /storage/v1/object/bonus-photos/'));
+  assert.match(up.key, /bonus-photos\/WXYZ\/[0-9a-f-]{36}\.jpg$/);
+  const dec = calls.filter((c) => c.key === 'POST /rest/v1/rpc/admin_decide_ref').at(-1).json;
+  assert.deepEqual(dec, { p_candidate_id: 'k2', p_approve: true, p_reason: null, p_ref_path: up.key.replace('POST /storage/v1/object/bonus-photos/', '') });
+  assert.deepEqual((await callMade(page, calls, (c) => c.key === 'DELETE /storage/v1/object/bonus-photos')).json, { prefixes: ['WXYZ/old.jpg'] });
+  assert.deepEqual(errors, []);
+});
+
+test('bonuses page: a failed approval removes the copy again', async () => {
+  const { page, calls, errors } = await newPage(BONUS_PAGE({
+    'GET /storage/v1/object/scout-photos/': servePng,
+    'POST /storage/v1/object/bonus-photos/': () => ({ json: { Key: 'bonus-photos/x' } }),
+    'DELETE /storage/v1/object/bonus-photos': () => ({ json: [] }),
+    'POST /rest/v1/rpc/admin_decide_ref': () => ({ status: 400, json: { code: 'P0001', message: 'This photo was already decided.' } }),
+  }), { session: true });
+  await page.goto(`${APP}bonuses.html`);
+  const k1 = page.locator('[data-candidate="k1"]');
+  await k1.getByRole('button', { name: 'Approve' }).click();
+  await k1.getByText('This photo was already decided.').waitFor();
+  const up = calls.find((c) => c.key.startsWith('POST /storage/v1/object/bonus-photos/'));
+  const del = await callMade(page, calls, (c) => c.key === 'DELETE /storage/v1/object/bonus-photos');
+  assert.deepEqual(del.json, { prefixes: [up.key.replace('POST /storage/v1/object/bonus-photos/', '')] });
+  assert.equal(await k1.getByRole('button', { name: 'Approve' }).isDisabled(), false);
+  assert.deepEqual(errors, []);
+});
+
+// ---- Scout page ----
+const scoutSession = (over = {}) => ({
+  event_name: 'SNAFU Test Rally', me: { email: 'scout@example.com', name: 'Sam Scout' },
+  bonuses: [
+    { code: 'ABCD', name: 'Old mill', points: 100, description: 'The wheel', done: false, ref_photo: null, waiting: 0, mine: [] },
+    { code: 'WXYZ', name: 'Covered bridge', points: 50, description: null, done: true, ref_photo: 'WXYZ/ref.jpg', waiting: 0, mine: [] },
+    { code: 'ABC1', name: 'Gas stop', points: 10, description: null, done: false, ref_photo: null, waiting: 1, mine: [] },
+    { code: 'DENY', name: 'Tried once', points: 20, description: null, done: false, ref_photo: null, waiting: 0,
+      mine: [{ status: 'rejected', submitted_at: new Date().toISOString(), photo_path: 'DENY/a.jpg', reason: 'Too dark' }] },
+    { code: 'PEND', name: 'Mine waiting', points: 30, description: null, done: false, ref_photo: null, waiting: 1,
+      mine: [{ status: 'pending', submitted_at: new Date().toISOString(), photo_path: 'PEND/a.jpg', reason: null }] },
+  ],
+  ...over,
+});
+const SCOUT_API = (extra = {}) => ({
+  'POST /rest/v1/rpc/staff_role': () => ({ json: null }),
+  'POST /rest/v1/rpc/is_scouter': () => ({ json: true }),
+  'POST /rest/v1/rpc/scout_session': () => ({ json: scoutSession() }),
+  'POST /storage/v1/object/sign/scout-photos': (c) => ({ json: c.json.paths.map((p) => ({ path: p, signedURL: `/object/sign/scout-photos/${p}?token=t`, error: null })) }),
+  'GET /storage/v1/object/sign/scout-photos/': servePng,
+  'GET /storage/v1/object/public/bonus-photos/': servePng,
+  ...extra,
+});
+
+test('scout: needed and done tabs, badges, own photo history; send survives a dropped connection without re-uploading', async () => {
+  let rpcTries = 0;
+  const { page, calls, errors } = await newPage(SCOUT_API({
+    'POST /storage/v1/object/scout-photos/': () => ({ json: { Key: 'scout-photos/x' } }),
+    'POST /rest/v1/rpc/scout_submit': async (_c, r) => {
+      rpcTries += 1;
+      if (rpcTries === 1) { await r.abort('internetdisconnected'); return 'handled'; }
+      return { json: { candidate_id: 'k9', status: 'pending', duplicate: false } };
+    },
+  }), { session: true });
+  await page.goto(`${APP}scout.html`);
+  await page.locator('#bonus-list [data-code="ABCD"]').waitFor();
+  assert.deepEqual(await navLinks(page), ['Scout'], 'a scouter-only person gets no rider leader board link');
+  assert.equal(await page.textContent('#scout-line'), 'Scouting - Sam Scout');
+  assert.equal(await page.textContent('#progress'), '1 of 5 bonuses have a reference photo.');
+  assert.equal(await page.textContent('#n-needed'), '4');
+  const badge = async (code) => (await page.locator(`[data-code="${code}"] .badge`).count())
+    ? page.textContent(`[data-code="${code}"] .badge`) : '';
+  assert.equal(await badge('ABCD'), '');
+  assert.equal(await badge('ABC1'), '1 photo from other scouters waiting');
+  assert.equal(await badge('DENY'), 'Rejected - send another');
+  assert.equal(await badge('PEND'), 'Your photo is waiting for review');
+  await page.getByRole('tab', { name: /Done/ }).click();
+  assert.equal(await page.locator('#bonus-list [data-code]').count(), 1);
+  assert.equal(await badge('WXYZ'), 'Done');
+  await page.click('[data-code="WXYZ"]');
+  await page.getByText('This bonus already has a reference photo.').waitFor();
+  assert.equal(await page.isHidden('#photo-form'), true);
+  assert.equal(await page.isVisible('#b-ref'), true);
+  await page.click('#back');
+  await page.getByRole('tab', { name: /Needed/ }).click();
+
+  // Own history shows the reason and the private photo (signed link)
+  await page.click('[data-code="DENY"]');
+  await page.locator('#b-history-list img').waitFor();
+  assert.match(await page.textContent('#b-history-list'), /Rejected[\s\S]*Reason: Too dark/);
+  await page.click('#back');
+  await page.click('[data-code="PEND"]');
+  await page.getByText('Your photo is waiting for review.', { exact: true }).waitFor();
+  assert.equal(await page.isHidden('#photo-form'), true);
+  await page.click('#back');
+
+  // Send: photo required; upload once; a retry after a dropped connection reuses the upload and id
+  await page.click('[data-code="ABCD"]');
+  await page.click('#send-btn');
+  await page.getByText('Add a photo first.').waitFor();
+  await page.setInputFiles('#photo', { name: 'p.png', mimeType: 'image/png', buffer: PNG });
+  await page.fill('#note', 'North side');
+  await page.click('#send-btn');
+  await page.getByText(/No signal/).waitFor();
+  await page.click('#send-btn');
+  await page.getByText('Sent: ABCD. An admin will review it.').waitFor();
+  const ups = calls.filter((c) => c.key.startsWith('POST /storage/v1/object/scout-photos/'));
+  assert.equal(ups.length, 1, 'uploaded once');
+  assert.match(ups[0].key, /scout-photos\/ABCD\/[0-9a-f-]{36}\.jpg$/);
+  const subs = calls.filter((c) => c.key === 'POST /rest/v1/rpc/scout_submit');
+  assert.equal(subs.length, 2);
+  assert.equal(subs[0].json.p_client_id, subs[1].json.p_client_id);
+  assert.equal(subs[1].json.p_photo_path, ups[0].key.replace('POST /storage/v1/object/scout-photos/', ''));
+  assert.equal(subs[1].json.p_note, 'North side');
+  assert.equal(subs[1].json.p_bonus_code, 'ABCD');
+  assert.deepEqual(errors, []);
+});
+
+test('scout: a bonus approved elsewhere moves to Done; sending one anyway is refused and explained', async () => {
+  let done = false;
+  const { page, errors } = await newPage(SCOUT_API({
+    'POST /rest/v1/rpc/scout_session': () => ({ json: scoutSession(done ? { bonuses: scoutSession().bonuses.map((b) => (b.code === 'ABCD' ? { ...b, done: true, ref_photo: 'ABCD/r.jpg' } : b)) } : {}) }),
+    'POST /storage/v1/object/scout-photos/': () => ({ json: { Key: 'scout-photos/x' } }),
+    'POST /rest/v1/rpc/scout_submit': () => ({ status: 400, json: { code: 'P0001', message: 'Bonus ABCD already has an approved reference photo. Thanks - pick another one.' } }),
+  }), { session: true });
+  await page.clock.install();
+  await page.goto(`${APP}scout.html`);
+  await page.locator('#bonus-list [data-code="ABCD"]').waitFor();
+
+  // Refused at send time: back to the list with the message, now under Done
+  await page.click('[data-code="ABCD"]');
+  await page.setInputFiles('#photo', { name: 'p.png', mimeType: 'image/png', buffer: PNG });
+  done = true;
+  await page.click('#send-btn');
+  await page.getByText(/already has an approved reference photo/).waitFor();
+  assert.equal(await page.isVisible('#list-view'), true);
+  assert.equal(await page.locator('#bonus-list [data-code="ABCD"]').count(), 0);
+
+  // The 30 second check picks up approvals made elsewhere
+  done = false;
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await page.locator('#bonus-list [data-code="ABCD"]').waitFor();
+  done = true;
+  await page.clock.runFor(31000);
+  await page.locator('#bonus-list [data-code="ABCD"]').waitFor({ state: 'detached' });
+  assert.equal(await page.textContent('#n-done'), '2');
+  assert.deepEqual(errors, []);
+});
+
+test('scout: leader board ranks scouters by approved photos, highlights me, and is remembered', async () => {
+  const { page, calls, errors } = await newPage(SCOUT_API({
+    'POST /rest/v1/rpc/scout_leaderboard': () => ({ json: [
+      { finish: 1, name: 'Pat Path', approved: 4, sent: 5 }, { finish: 2, name: 'Sam Scout', approved: 2, sent: 6 }] }),
+  }), { session: true });
+  await page.goto(`${APP}scout.html`);
+  await page.locator('#bonus-list [data-code="ABCD"]').waitFor();
+  assert.equal(calls.filter((c) => c.key === 'POST /rest/v1/rpc/scout_leaderboard').length, 0, 'loaded only when opened');
+  await page.getByRole('tab', { name: 'Leader board' }).click();
+  await page.locator('#board tr').nth(1).waitFor();
+  const rows = await page.$$eval('#board tr', (trs) => trs.map((t) => [...t.cells].map((c) => c.textContent)));
+  assert.deepEqual(rows, [['1', 'Pat Path', '4', '5'], ['2', 'Sam Scout', '2', '6']]);
+  assert.equal(await page.locator('#board tr.attention').textContent().then((t) => t.includes('Sam Scout')), true);
+  assert.equal(await page.isHidden('#search'), true);
+  await page.reload();
+  await page.locator('#board tr').nth(1).waitFor();   // tab remembered
+  assert.equal(await page.isVisible('#board-pane'), true);
+  assert.deepEqual(errors, []);
+});
+
+test('scout: sign in says Scouter; someone not on the list is told so', async () => {
+  const out = await newPage({});
+  await out.page.goto(`${APP}scout.html`);
+  await out.page.getByText('Scouter sign in').waitFor();
+  const other = await newPage({ 'POST /rest/v1/rpc/staff_role': () => ({ json: 'scorer' }), 'POST /rest/v1/rpc/is_scouter': () => ({ json: false }) }, { session: true });
+  await other.page.goto(`${APP}scout.html`);
+  await other.page.getByText('scorer@example.com is not on the scouter list. Ask a rally admin to add it.').waitFor();
+  assert.deepEqual(await navLinks(other.page), ['Review', 'Activity', 'Leader board']);
+  const notAdmin = await newPage({ 'POST /rest/v1/rpc/staff_role': () => ({ json: 'scorer' }) }, { session: true });
+  await notAdmin.page.goto(`${APP}bonuses.html`);
+  await notAdmin.page.getByText('The Bonuses page is for rally admins only').waitFor();
 });
 
 test('rider: admin can hide the score and results; then the page says only "Received"', async () => {
