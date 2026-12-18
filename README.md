@@ -14,7 +14,9 @@ Full design and rules: [SPEC.md](SPEC.md).
 | `rider.html?t=<token>` | Rider | Bonus list, score, photo submit. No login; the link is the key. |
 | `scorer.html` | Scorer | Approve / deny / revert claims as photo cards or a sortable table; open a claim to compare it with the bonus reference photo; add a claim for a rider; print a rider summary to hand to the rider. |
 | `activity.html` | Scorer | What is happening now: claim feed, which riders have opened their link, scorer sign-ins. |
-| `admin.html` | Admin | Event settings, CSV import, edit riders / bonuses (with reference photo) / combos, rider links, delete all. |
+| `admin.html` | Admin | Event settings, rider CSV import, edit riders, rider links, scouters, delete all. |
+| `bonuses.html` | Admin | Review scouter reference photos; edit bonuses (with reference photo) and combos; bonus and combo CSV import; download reference photos (one, or all as a zip) named by bonus code, e.g. `abcd.jpg`. |
+| `scout.html` | Scouter | Before the rally: see which bonuses still need a reference photo and send one; scouter leader board (approved photos per scouter). |
 | `leaderboard.html` | Anyone | Live ranking. |
 
 ## Setup (about 15 minutes)
@@ -59,15 +61,19 @@ Authentication -> URL Configuration:
 
 1. Open `https://your-rally.netlify.app/admin.html` and sign in with your scorer email.
 2. From Google Sheets, export each tab with File -> Download -> CSV.
-3. Import in this order: **Riders**, **Bonuses**, **Combos**. The existing sheet headers work as is
+3. Import **Riders** on the admin page, then **Bonuses** and **Combos** on the Bonuses page (Import tab).
+   The existing sheet headers work as is
    (`Rider Number, Name, Email` / `Bonus ID, POINTS` / `Combo ID, Member Bonus ID`).
    Not ready yet? Use the files in `samples/`.
 4. **Download links as CSV** and send each rider their link.
+5. Optional: add **Scouters** on the admin page. They open `scout.html`, sign in with their email, and send a
+   photo for each bonus that still needs one. Approve the best one on the Bonuses page.
 
 **5. Try it:** open a rider link on your phone, submit a bonus, approve it in `scorer.html`,
 and check `leaderboard.html`.
 
-Every push to `main` redeploys the site.
+Every push to `main` redeploys the site. The database does not update itself: after a change to
+`supabase/schema.sql`, paste it into the SQL Editor and run it again (safe to re-run).
 
 ## Good to know
 
@@ -77,9 +83,13 @@ Every push to `main` redeploys the site.
 - **Scorers and admins.** Every scorer reviews claims; only admins open the admin page. Change
   someone with `update scorers set is_admin = true where email = '...'` in the SQL Editor. When you
   re-run `schema.sql` on a project made before admins existed, the scorers already there become admins.
-- **Reference photos are public links.** Admins add one per bonus (Admin -> Bonuses -> Edit). Riders
+- **Reference photos are public links.** Scouters send them (approved on the Bonuses page), or admins add
+  one per bonus (Bonuses -> Edit). Riders
   see it on the bonus page and scorers next to the rider's photo. The file names are random and only
   admins can list them, but anyone given a photo's link can open it.
+- **Scouter photos stay private until approved.** They go to a private bucket that only admins and the
+  scouter who sent them can see. Approving copies the photo into the public reference photos. Scouters
+  see only the scout page: no riders, claims or other scouters' photos.
 - **Hiding results from riders.** Admin -> Event -> "Rider page shows" can turn off the score and the
   approved / denied results (riders then see every bonus they sent as "Received"). Turning off the
   score also hides the public leader board; signed-in scorers still see it.

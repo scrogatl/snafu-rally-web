@@ -25,7 +25,7 @@ the code when behavior changes. Setup steps for people: `README.md`.
   `rider_photo_paths(token)`), deployed with `--no-verify-jwt`.
 - Scorers = emails in the `scorers` table. RLS gives them full read; claim changes only through
   `scorer_decide` / `scorer_add_claim` so the status rules and audit always apply.
-- Admins = scorers with `is_admin`. Only they change settings, riders, bonuses, combos (RLS `admin_all`)
+- Admins = scorers with `is_admin`. Only they change settings, riders, bonuses, combos, scouters (RLS `admin_all`)
   or call `require_admin` functions (new link, delete all, `admin_set_combo`). Pages ask `staff_role()`.
 - Bonus reference photos live in the PUBLIC bucket `bonus-photos` (`bonuses.ref_photo_path`, random file
   names, only admins upload/list/delete), so the rider page can show them without a login.
@@ -44,6 +44,12 @@ the code when behavior changes. Setup steps for people: `README.md`.
   in the app (EXIF GPS is unreliable from mobile browsers), compute distance in the DB, flag for the
   scorer rather than auto-deny.
 - Not built yet: offline auto-send queue, QR codes for rider packets, bonus time windows, nested combos.
+- Scouters (SPEC section 11): volunteers on the `scouters` list (email-link sign in, added on the admin page)
+  send reference photo candidates from `scout.html`. Candidates stay private (bucket `scout-photos`,
+  table `ref_candidates`) until an admin approves one on `bonuses.html`; the page copies the file into
+  `bonus-photos` (SQL cannot copy files) and `admin_decide_ref` checks the copy exists. A bonus needs a photo
+  when `points >= 0`, not a combo, and `ref_photo_path` is null. Trigger `bonuses_ref_photo_changed` closes
+  candidates that are no longer needed. Scouters get no table access; everything goes through `scout_session`.
 
 ## Working style
 - Plain English in code and messages; ASCII only in code (no special characters).

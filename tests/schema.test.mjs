@@ -347,6 +347,165 @@ test('scorers review; only admins change the event setup', async () => {
   await scorer((tx) => tx.query(`select scorer_decide($1, 'denied', 'test')`, [c.id]));
 });
 
+test('scouters: session lists bonuses that need a photo; submit rules', async () => {
+  await db.exec(`
+    insert into scouters (email, name) values ('scout@example.com', 'Sam Scout'), ('scout2@example.com', 'Pat Path');
+    insert into bonuses (code, name, points, sort_order) values ('SCT1', 'Scout one', 10, 1), ('SCT2', 'Scout two', 20, 2);
+  `);
+  const scout = (fn) => as('authenticated', 'scout@example.com', fn);
+  const scout2 = (fn) => as('authenticated', 'scout2@example.com', fn);
+  const session = async (who = scout) => (await who((tx) => one(tx, 'select scout_session() s'))).s;
+  const submit = (args, who = scout) => who((tx) => one(tx, 'select scout_submit($1,$2,$3,$4,$5) r',
+    [args.client ?? uuid(), args.code, args.photo ?? `${args.code}/${uuid()}.jpg`, args.note ?? null, null]));
+
+  let s = await session();
+  assert.equal(s.me.name, 'Sam Scout');
+  const codes = s.bonuses.map((b) => b.code);
+  assert.ok(codes.includes('SCT1') && codes.includes('SCT2'));
+  assert.ok(!codes.includes('ARSN'), 'combos need no photo');
+  assert.ok(!codes.includes('LAT1'), 'penalties need no photo');
+  assert.equal(s.bonuses.find((b) => b.code === 'SCT1').done, false);
+
+  // Rules, in order
+  const client = uuid();
+  const a = (await submit({ code: ' sct1 ', photo: 'SCT1/first.jpg', client, note: '  north side  ' })).r;
+  assert.equal(a.status, 'pending');
+  const again = (await submit({ code: 'SCT1', photo: 'SCT1/first.jpg', client })).r;
+  assert.equal(again.duplicate, true);
+  assert.equal(again.candidate_id, a.candidate_id);
+  await rejects(submit({ code: 'SCT2', client }, scout2), /Duplicate submission id/);
+  await rejects(submit({ code: 'NOPE' }), /Unknown bonus code NOPE/);
+  await rejects(submit({ code: 'ARSN' }), /does not need a reference photo/);
+  await rejects(submit({ code: 'LAT1' }), /does not need a reference photo/);
+  await rejects(submit({ code: 'SCT2', photo: 'SCT1/x.jpg' }), /not in the folder for bonus SCT2/);
+  await rejects(submit({ code: 'SCT2', photo: 'SCT2/../SCT1/x.jpg' }), /not in the folder/);
+  await rejects(submit({ code: 'SCT2', photo: 'SCT2/a/x.jpg' }), /not in the folder/);
+  await rejects(submit({ code: 'SCT1' }), /already waiting for review/);
+  await submit({ code: 'SCT1', photo: 'SCT1/second.jpg' }, scout2);   // another scouter may send one too
+
+  s = await session();
+  const b1 = s.bonuses.find((b) => b.code === 'SCT1');
+  assert.equal(b1.waiting, 2);
+  assert.equal(b1.mine.length, 1, 'only my own photos');
+  assert.equal(b1.mine[0].photo_path, 'SCT1/first.jpg');
+  assert.ok(!JSON.stringify(s).includes('scout2@example.com'), 'no other scouter emails');
+  assert.ok(!JSON.stringify(s).includes('SCT1/second.jpg'), 'no other scouter photos');
+  assert.equal((await db.query(`select note from ref_candidates where client_id = $1`, [client])).rows[0].note, 'north side');
+
+  // Done bonuses are refused
+  await db.exec(`update bonuses set ref_photo_path = 'SCT2/ref.jpg' where code = 'SCT2'`);
+  await rejects(submit({ code: 'SCT2' }), /already has an approved reference photo/);
+  assert.equal((await session()).bonuses.find((b) => b.code === 'SCT2').done, true);
+  await db.exec(`update bonuses set ref_photo_path = null where code = 'SCT2'`);
+
+  // Upload rule: scouters only into a bonus folder of scout-photos; they read back only their own
+  await scout((tx) => tx.query(`insert into storage.objects (bucket_id, name) values ('scout-photos', 'SCT1/first.jpg')`));
+  await scout2((tx) => tx.query(`insert into storage.objects (bucket_id, name) values ('scout-photos', 'SCT1/second.jpg')`));
+  await rejects(scout((tx) => tx.query(`insert into storage.objects (bucket_id, name) values ('scout-photos', 'junk.jpg')`)), /row-level security/);
+  await rejects(scout((tx) => tx.query(`insert into storage.objects (bucket_id, name) values ('bonus-photos', 'SCT1/x.jpg')`)), /row-level security/);
+  await rejects(scout((tx) => tx.query(`insert into storage.objects (bucket_id, name) values ('claims', 'scorer/x.jpg')`)), /row-level security/);
+  const seen = (await scout((tx) => tx.query(`select name from storage.objects where bucket_id = 'scout-photos'`))).rows.map((r) => r.name);
+  assert.deepEqual(seen, ['SCT1/first.jpg']);
+  assert.equal((await scorer((tx) => tx.query(`select * from storage.objects where bucket_id = 'scout-photos'`))).rows.length, 0);
+  assert.equal((await rider((tx) => tx.query(`select * from storage.objects where bucket_id = 'scout-photos'`))).rows.length, 0);
+  assert.equal((await admin((tx) => tx.query(`select * from storage.objects where bucket_id = 'scout-photos'`))).rows.length, 2);
+
+  // Not a scouter: refused
+  await rejects(scorer((tx) => tx.query('select scout_session()')), /not on the scouter list/);
+  await rejects(as('authenticated', 'random@example.com', (tx) => tx.query('select scout_session()')), /not on the scouter list/);
+  await rejects(scorer((tx) => tx.query(`select scout_submit($1, 'SCT1', 'SCT1/z.jpg')`, [uuid()])), /not on the scouter list/);
+  await rejects(rider((tx) => tx.query('select scout_session()')), /permission denied/);
+  // Scouters have no table access of their own
+  assert.equal((await scout((tx) => tx.query('select * from ref_candidates'))).rows.length, 0);
+  assert.equal((await scout((tx) => tx.query('select * from bonuses'))).rows.length, 0);
+});
+
+test('scouter photos: only admins decide; approving sets the reference photo and closes the rest', async () => {
+  const scout = (fn) => as('authenticated', 'scout@example.com', fn);
+  const cand = async (path) => (await db.query(`select * from ref_candidates where photo_path = $1`, [path])).rows[0];
+  const decide = (who, id, approve, reason = null, ref = null) =>
+    who((tx) => one(tx, 'select admin_decide_ref($1,$2,$3,$4) r', [id, approve, reason, ref]));
+  const first = await cand('SCT1/first.jpg');
+  const second = await cand('SCT1/second.jpg');
+
+  await rejects(decide(scorer, first.id, false, 'blurry'), /Only rally admins/);
+  await rejects(decide(scout, first.id, false, 'blurry'), /Only rally admins/);
+  await rejects(decide(admin, uuid(), false, 'x'), /Photo not found/);
+  await rejects(decide(admin, first.id, false, '  '), /Enter a reason to reject/);
+  // Approve needs the public copy, in this bonus's folder
+  await rejects(decide(admin, second.id, true, null, 'SCT1/copy.jpg'), /Copy the photo/);
+  await admin((tx) => tx.query(`insert into storage.objects (bucket_id, name) values ('bonus-photos', 'SCT2/wrong.jpg'), ('bonus-photos', 'SCT1/copy.jpg')`));
+  await rejects(decide(admin, second.id, true, null, 'SCT2/wrong.jpg'), /Copy the photo/);
+
+  const r1 = (await decide(admin, first.id, false, 'Too dark')).r;
+  assert.equal(r1.status, 'rejected');
+  await rejects(decide(admin, first.id, true, null, 'SCT1/copy.jpg'), /already decided/);
+  const f = await cand('SCT1/first.jpg');
+  assert.equal(f.reason, 'Too dark');
+  assert.equal(f.decided_by, ADMIN);
+
+  // The scouter may send again after a rejection; then a third photo arrives and one is approved
+  await scout((tx) => tx.query(`select scout_submit($1, 'SCT1', 'SCT1/third.jpg')`, [uuid()]));
+  const r2 = (await decide(admin, second.id, true, null, 'SCT1/copy.jpg')).r;
+  assert.deepEqual(r2, { status: 'approved', old_path: null });
+  assert.equal((await db.query(`select ref_photo_path from bonuses where code = 'SCT1'`)).rows[0].ref_photo_path, 'SCT1/copy.jpg');
+  const third = await cand('SCT1/third.jpg');
+  assert.equal(third.status, 'closed');
+  assert.match(third.reason, /Another photo was chosen/);
+  assert.equal((await cand('SCT1/second.jpg')).ref_path, 'SCT1/copy.jpg');
+  const s = (await scout((tx) => one(tx, 'select scout_session() s'))).s;
+  assert.equal(s.bonuses.find((b) => b.code === 'SCT1').done, true);
+  assert.equal(s.bonuses.find((b) => b.code === 'SCT1').waiting, 0);
+
+  // An admin upload on the bonus form closes the approved photo it replaces; other bonuses are untouched
+  await scout((tx) => tx.query(`select scout_submit($1, 'SCT2', 'SCT2/p.jpg')`, [uuid()]));
+  await admin((tx) => tx.query(`update bonuses set ref_photo_path = 'SCT1/admin.jpg' where code = 'SCT1'`));
+  assert.equal((await cand('SCT1/second.jpg')).status, 'closed', 'replaced approved photo closes');
+  assert.equal((await cand('SCT2/p.jpg')).status, 'pending', 'other bonuses untouched');
+  // ...and closes waiting photos for its own bonus
+  await admin((tx) => tx.query(`update bonuses set ref_photo_path = 'SCT2/admin.jpg' where code = 'SCT2'`));
+  assert.equal((await cand('SCT2/p.jpg')).status, 'closed');
+
+  // Removing the reference photo reopens the bonus and leaves waiting photos waiting
+  await db.exec(`insert into ref_candidates (bonus_code, photo_path, submitted_by) values ('SCT2', 'SCT2/late.jpg', 'scout@example.com')`);
+  await admin((tx) => tx.query(`update bonuses set ref_photo_path = null where code = 'SCT2'`));
+  assert.equal((await cand('SCT2/late.jpg')).status, 'pending', 'removing a photo keeps waiting ones');
+  assert.equal((await scout((tx) => one(tx, 'select scout_session() s'))).s.bonuses.find((b) => b.code === 'SCT2').done, false);
+
+  // old_path is returned so the page can delete the replaced file
+  await db.exec(`insert into ref_candidates (bonus_code, photo_path, submitted_by) values ('SCT1', 'SCT1/sixth.jpg', 'scout2@example.com')`);
+  await admin((tx) => tx.query(`insert into storage.objects (bucket_id, name) values ('bonus-photos', 'SCT1/copy2.jpg')`));
+  const r3 = (await decide(admin, (await cand('SCT1/sixth.jpg')).id, true, null, 'SCT1/copy2.jpg')).r;
+  assert.equal(r3.old_path, 'SCT1/admin.jpg');
+
+  // Scouter list for the admin page
+  const list = (await admin((tx) => tx.query('select * from admin_scouter_list()'))).rows;
+  const sam = list.find((r) => r.email === 'scout@example.com');
+  assert.equal(sam.name, 'Sam Scout');
+  assert.equal(Number(sam.sent), 4);   // first, third, p, late (sixth was scout2)
+  await rejects(scorer((tx) => tx.query('select * from admin_scouter_list()')), /Only rally admins/);
+  // Scouters list itself: admins only
+  assert.equal((await scorer((tx) => tx.query('select * from scouters'))).rows.length, 0);
+  await rejects(scorer((tx) => tx.query(`insert into scouters (email, name) values ('x@example.com', 'X')`)), /row-level security/);
+  await admin((tx) => tx.exec(`insert into scouters (email, name) values ('x@example.com', 'X'); delete from scouters where email = 'x@example.com'`));
+  await rejects(db.exec(`insert into scouters (email, name) values ('Upper@example.com', 'U')`), /check constraint/);
+
+  // Scouter leader board: approved photos count (also one approved then replaced); names only
+  const board = (await scout((tx) => tx.query('select * from scout_leaderboard()'))).rows
+    .map((r) => [Number(r.finish), r.name, Number(r.approved), Number(r.sent)]);
+  assert.deepEqual(board, [[1, 'Pat Path', 2, 2], [2, 'Sam Scout', 0, 4]]);
+  assert.ok(!JSON.stringify(board).includes('@'), 'no emails');
+  assert.equal((await admin((tx) => tx.query('select * from scout_leaderboard()'))).rows.length, 2);
+  await rejects(scorer((tx) => tx.query('select * from scout_leaderboard()')), /not on the scouter list/);
+  await rejects(rider((tx) => tx.query('select * from scout_leaderboard()')), /permission denied/);
+  assert.equal(Number(list.find((r) => r.email === 'scout2@example.com').approved), 2);
+
+  // Deleting a bonus removes its scouter photos
+  await db.exec(`delete from bonuses where code = 'SCT2'`);
+  assert.equal((await db.query(`select count(*)::int n from ref_candidates where bonus_code = 'SCT2'`)).rows[0].n, 0);
+  await db.exec(`delete from storage.objects where bucket_id in ('bonus-photos', 'scout-photos')`);
+});
+
 test('admin: edit a combo, reference photos, delete everything', async () => {
   // Combos are set as a whole and checked
   await rejects(admin((tx) => tx.query(`select admin_set_combo('NOPE', array['ABCD','WXYZ'])`)), /Bonus NOPE not found/);
@@ -418,5 +577,7 @@ test('reset.sql removes everything', async () => {
   await db.exec(read('../supabase/reset.sql'));
   const left = (await db.query(`select count(*)::int n from pg_tables where schemaname = 'public'`)).rows[0].n;
   assert.equal(left, 0);
+  const types = (await db.query(`select count(*)::int n from pg_type where typname in ('claim_status', 'ref_status')`)).rows[0].n;
+  assert.equal(types, 0);
   await db.exec(read('../supabase/schema.sql')); // and schema installs again cleanly
 });
