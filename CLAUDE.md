@@ -41,9 +41,10 @@ build to `SPEC.md`, not to the old code. Remove `supabase/`, `netlify.toml`, `sc
   SHA-256, shrunk photo, uploaded path). A failed send keeps the draft; Submit again reuses the same
   upload and client id.
 - Double sends (SPEC 5.4): the submit route answers `duplicate: true` with the existing claim (no new
-  claim, no attempt used) for the same `client_id`, the same `photo_sha256` for the same rider and bonus,
-  or a second no-photo combo send while one is pending. Unique indexes back both, and a conflict from
-  two sends at once is answered as a duplicate, never an error.
+  claim, no attempt used) for the same `client_id` or the same `photo_sha256` for the same rider and
+  bonus. Unique indexes back both, and a conflict from two sends at once is answered as a duplicate,
+  never an error. A different photo, or a combo sent again, is a new attempt on purpose (another or a
+  corrected photo).
 - Scoring mirrors the old sheet: sum of approved positive points x (1 + worst approved penalty / 100).
   Combos auto-count when all members are approved (one level only). Penalties are negative-point bonuses
   that only scorers add.

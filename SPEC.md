@@ -416,24 +416,24 @@ Double sends are answered as duplicates, not refused: the reply is
 3. **Same photo** (the rider picked the same photo again, for example after the page reloaded): code
    upper/trimmed; if this rider has a claim for that code with the same `photo_sha256` -> duplicate
    reply for that claim, `same_photo: true`.
-4. **Same combo** (no photo): no photo given and this rider has a pending claim for that code with no
-   photo -> duplicate reply for it, `same_photo: false`.
-5. If not `claims_open`: `'Claims are closed.'`
-6. Code unknown or points < 0: `'Unknown bonus code <CODE>.'`
-7. No photo and not a combo: `'A photo is required for bonus <CODE>.'`
-8. Photo path not exactly `claims/r<own id>/<name>.<ext>` (name `[0-9A-Za-z_-]+`, ext 1-5
+4. If not `claims_open`: `'Claims are closed.'`
+5. Code unknown or points < 0: `'Unknown bonus code <CODE>.'`
+6. No photo and not a combo: `'A photo is required for bonus <CODE>.'`
+7. Photo path not exactly `claims/r<own id>/<name>.<ext>` (name `[0-9A-Za-z_-]+`, ext 1-5
    letters/digits) or the file is not in R2: `'Photo does not belong to this rider.'`
-9. Already approved: `'Bonus <CODE> is already approved for you.'`; when `rider_sees_status` is off the
+8. Already approved: `'Bonus <CODE> is already approved for you.'`; when `rider_sees_status` is off the
    wording is `'Bonus <CODE> was already received. No need to send it again.'`
-10. Attempts >= max: `'You have used all <n> attempts for bonus <CODE>. See rally staff.'`
-11. Insert with `note` trimmed (empty -> null), `taken_at` if it parses as a time (else null),
+9. Attempts >= max: `'You have used all <n> attempts for bonus <CODE>. See rally staff.'`
+10. Insert with `note` trimmed (empty -> null), `taken_at` if it parses as a time (else null),
     `photo_sha256`, `submitted_by = last_actor = 'rider <number>'`. Reply
     `{ claim_id, status: 'pending', duplicate: false, same_photo: false }` (`'received'` when results
     are hidden). Two sends at once: a unique-index conflict on `client_id` or `claims_same_photo` is
     answered with the duplicate reply for the claim that won, never with an error.
 
 The photo check is best effort: a phone may re-encode a photo each time it is picked, giving a new
-fingerprint. The client id is the guarantee for retries of one send.
+fingerprint. The client id is the guarantee for retries of one send. A new send with a different
+photo (or a combo sent again, with or without a photo) is a new attempt on purpose: the rider may
+be sending another or a corrected photo.
 
 **`GET /api/rider/photo?path=<key>`**: the key must be the `photo_path` of one of this rider's claims
 (including photos staff added for them), else 404 `Photo not found.` Streams the file (5.8). The page
@@ -612,8 +612,8 @@ consideration in section 10.)
   a new attempt.
 - **Double sends are detected by the server** (5.4): the same client id (a retry of this draft), the
   same photo for the same bonus (the rider picked it again, for example after the page reloaded and
-  the draft was lost), or a second combo send while one is pending. No claim is added and no attempt
-  is used. The page shows, by the returned status:
+  the draft was lost). No claim is added and no attempt is used. A different photo is always a new
+  attempt. The page shows, by the returned status:
   pending -> `Already received: <CODE>. No need to send it again.`;
   approved -> `Already approved: <CODE>. No need to send it again.`;
   denied -> `You already sent this photo for <CODE> and it was denied. Take a new photo to try again.`;
@@ -920,8 +920,8 @@ create riders 1 and 2, bonuses from the samples, a scorer, an admin, a scouter a
   `received`, no reasons, no `counted`, no result words anywhere in the JSON); upload (key by rider id,
   retry does not overwrite, size, type and file sniff); submit rules in order (unknown code, penalty
   code, photo required, photo of another rider or missing from R2, max attempts, already approved,
-  closed); double sends: same client id, same photo fingerprint for the same bonus (new client id),
-  second combo send while one is pending - each answered `duplicate: true` with the existing status,
+  closed); double sends: same client id, same photo fingerprint for the same bonus (new client id) -
+  each answered `duplicate: true` with the existing status,
   no new claim, no attempt used, including after claims close and for a denied claim; the same photo
   for a different bonus is allowed; a bad fingerprint is `Bad request.`; two sends at once with the same
   client id or the same photo make one claim and both get a success reply; two different submits at
