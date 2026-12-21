@@ -14,8 +14,8 @@ build to `SPEC.md`, not to the old code. Remove `supabase/`, `netlify.toml`, `sc
 
 ## Event profile (drives design choices)
 - About 40 riders, 10-hour rally, aimed at beginners. Keep the rider side dead simple.
-- Riders often lose signal. The rider page must open and accept bonuses with no signal; entries are
-  saved on the phone and send by themselves later.
+- Riders often lose signal. They take the photo with no signal and submit when back in coverage.
+  Keep it dead simple: no outbox, no service worker. Tapping Submit again must always be safe.
 - Used a few days a year. Nothing may pause or need re-setup between rallies.
 - LD Rally App was considered and rejected: too advanced for beginners.
 
@@ -37,9 +37,13 @@ build to `SPEC.md`, not to the old code. Remove `supabase/`, `netlify.toml`, `sc
 - Rider photos are keyed by rider id (`claims/r<id>/<client_id>.<ext>`), so a new link keeps them.
   Reference photos (`bonus/...`) are public through `/photos/ref/<key>`; scouter photos (`scout/...`)
   only for the sender and admins.
-- Offline rider page: `web/sw.js` (service worker) keeps the page shell and seen reference photos;
-  `web/outbox-core.js` keeps unsent bonuses in IndexedDB and sends them on load, `online`, returning to
-  the page, a retry timer, and Background Sync where it exists. Retries are safe because of `client_id`.
+- Poor signal (SPEC 6.3): the rider page keeps an in-memory draft per bonus (client id, original-file
+  SHA-256, shrunk photo, uploaded path). A failed send keeps the draft; Submit again reuses the same
+  upload and client id.
+- Double sends (SPEC 5.4): the submit route answers `duplicate: true` with the existing claim (no new
+  claim, no attempt used) for the same `client_id`, the same `photo_sha256` for the same rider and bonus,
+  or a second no-photo combo send while one is pending. Unique indexes back both, and a conflict from
+  two sends at once is answered as a duplicate, never an error.
 - Scoring mirrors the old sheet: sum of approved positive points x (1 + worst approved penalty / 100).
   Combos auto-count when all members are approved (one level only). Penalties are negative-point bonuses
   that only scorers add.
@@ -59,13 +63,19 @@ build to `SPEC.md`, not to the old code. Remove `supabase/`, `netlify.toml`, `sc
 - Scorers never receive rider tokens; only the admin riders route returns them.
 - Photos are shrunk on the phone (~1600 px JPEG) before upload; the Worker also checks size (10 MB),
   type and the file's first bytes.
-- Claims close only after every rider's page shows nothing waiting to send; an entry still on a phone
-  is refused once claims close.
+- Claims close only after every rider is in and has sent everything; late arrivals get penalties.
+- The photo fingerprint is best effort (a phone may re-encode a photo each time it is picked); the
+  client id is the guarantee for retries of one send.
 - TABLED: location check against bonus coordinates. Plan when resumed: capture device GPS at photo time
   in the app (EXIF GPS is unreliable from mobile browsers), compute distance on the server, flag for the
   scorer rather than auto-deny.
-- Not built: QR codes for rider packets, bonus time windows, nested combos, offline outbox for the scout
-  page, a zip of all claim photos.
+- Not built: QR codes for rider packets, bonus time windows, nested combos, a zip of all claim photos.
+- For future consideration: an offline outbox (service worker + IndexedDB, sends by itself). Design
+  notes in SPEC section 10; the server needs no change for it.
+- Alternative kept in reserve ("option A"): stay on Supabase without a Worker in the middle, use Clerk
+  or WorkOS through Supabase third-party auth for staff sign-in, Supabase Pro in rally months, pages on
+  Cloudflare Pages. Less rewrite, but Free projects pause after a quiet week (restorable for 90 days)
+  and two providers must be up on rally day. Not chosen for this branch.
 - Scouters (SPEC section 12): volunteers on the `scouters` list send reference photo candidates from
   `staff/scout.html`. Candidates stay private (`scout/...`, table `ref_candidates`) until an admin
   approves one on `staff/bonuses.html`; the Worker copies the file to `bonus/...` and updates the rows in
@@ -114,7 +124,7 @@ or load `tests/seed.sql`.
   fresh D1 per file with migrations applied. `security.test.ts` compares the route table with SPEC 5.3
   and calls every route as anon, rider 1, rider 2, stranger, scouter, scorer and admin.
 - `tests/web/*.test.mjs` (Playwright + `node:test`): `harness.mjs` starts `wrangler dev --env dev`
-  with fresh local state, applies migrations, loads `tests/seed.sql`. Offline tests use
-  `context.setOffline(true)` and must show the page reopening from the service worker and the outbox
-  sending by itself. Also file checks (no secrets, same-origin scripts only, CSP, dev sign-in off in
+  with fresh local state, applies migrations, loads `tests/seed.sql`. Poor-signal tests use
+  `context.setOffline(true)`: the draft survives a failed send, Submit again gives one claim, and
+  re-picking the same photo is answered `Already received`. Also file checks (no secrets, same-origin scripts only, CSP, dev sign-in off in
   production config) and the hostile-text test on every page.

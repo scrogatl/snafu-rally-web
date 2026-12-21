@@ -17,8 +17,9 @@ and on spreadsheet formulas. The new system must make scoring exact and hard to 
 
 Event profile (drives every design choice):
 - About 40 riders, 10-hour rally, aimed at beginners. The rider side must be dead simple.
-- Riders often lose signal. The rider page must keep working with no signal: a bonus sent with no
-  signal is saved on the phone and sends by itself when signal comes back.
+- Riders often lose signal. They take the photo with no signal and submit it when they are back in
+  coverage. A send that fails keeps the photo on the page; tapping Submit again is always safe:
+  the server detects a double send and never counts it twice (5.4, 6.3).
 - Used a few days a year, idle the rest. Nothing may pause, sleep or need re-setup between rallies.
 - One event per deployment (one Worker, one D1 database, one R2 bucket).
 
@@ -109,10 +110,6 @@ samples/rider-master.csv   Rider Number,Name,Email
 samples/bonus-master.csv   Bonus ID,POINTS,Name,Description
 samples/combo-master.csv   Combo ID,Member Bonus ID
 web/_headers               security headers for every page (section 6.1)
-web/manifest.webmanifest   so riders can add the page to the Home Screen
-web/icon-192.png, web/icon-512.png   plain app icons (accent colour, letters "SR")
-web/sw.js                  service worker: page shell offline, reference photo cache, background send
-web/outbox-core.js         classic script: the phone-side outbox (IndexedDB), used by rider.html and sw.js
 web/vendor/papaparse.min.js
 web/lib.js                 shared helpers (ES module)
 web/styles.css
@@ -202,6 +199,8 @@ SQLite rules used throughout:
   deleting a bonus that has claims is blocked on purpose)
 - `photo_path text` (R2 key, see 5.8)
 - `note text check (note is null or length(note) <= 500)`
+- `photo_sha256 text check (photo_sha256 is null or (length(photo_sha256) = 64 and photo_sha256 = lower(photo_sha256)))`
+  (fingerprint of the original photo file, made by the phone; used to detect a double send, 5.4)
 - `taken_at text` (photo file time reported by the phone)
 - `submitted_at` time, default now
 - `submitted_by text not null` (`'rider <number>'` or a staff email)
@@ -211,6 +210,8 @@ SQLite rules used throughout:
 - `last_actor text not null` (who made the latest insert or change; the Worker sets it on every write;
   the audit triggers copy it)
 - Indexes: unique partial `claims_one_approved on claims (rider_id, bonus_code) where status = 'approved'`;
+  unique partial `claims_same_photo on claims (rider_id, bonus_code, photo_sha256) where photo_sha256 is not null`
+  (the same photo cannot make two claims for one bonus);
   `claims_status_idx (status, submitted_at)`; `claims_rider_idx (rider_id, bonus_code)`.
 
 **claim_events** (audit log, written only by trigger)
@@ -405,22 +406,34 @@ The reply never holds emails, other riders, tokens or penalties.
 overwriting (a retry). Reply `{ path }`. Photos are filed by rider id, not token, so a new link keeps
 the rider's photos.
 
-**`POST /api/rider/submit`** body `{ client_id, bonus_code, photo_path, note, taken_at }`. In order:
-1. `client_id` must be UUID-shaped (`Bad request.`).
-2. If `client_id` already exists: if it belongs to another rider -> `'Duplicate submission id.'`;
-   otherwise reply `{ claim_id, status, duplicate: true }` (retry-safe, checked before other rules).
-   For a hidden-results event `status` is `'received'`.
-3. If not `claims_open`: `'Claims are closed.'`
-4. Code (upper/trim) unknown or points < 0: `'Unknown bonus code <CODE>.'`
-5. No photo and not a combo: `'A photo is required for bonus <CODE>.'`
-6. Photo path not exactly `claims/r<own id>/<name>.<ext>` (name `[0-9A-Za-z_-]+`, ext 1-5
+**`POST /api/rider/submit`** body `{ client_id, bonus_code, photo_path, photo_sha256, note, taken_at }`.
+Double sends are answered as duplicates, not refused: the reply is
+`{ claim_id, status, duplicate: true, same_photo }`, no claim is added and no attempt is used.
+`status` is the existing claim's status (`'received'` when results are hidden). In order:
+1. `client_id` must be UUID-shaped; `photo_sha256` null or 64 lower-case hex characters (`Bad request.`).
+2. **Same send** (a retry of the same draft): if `client_id` already exists: another rider's ->
+   `'Duplicate submission id.'`; own -> duplicate reply, `same_photo: false`.
+3. **Same photo** (the rider picked the same photo again, for example after the page reloaded): code
+   upper/trimmed; if this rider has a claim for that code with the same `photo_sha256` -> duplicate
+   reply for that claim, `same_photo: true`.
+4. **Same combo** (no photo): no photo given and this rider has a pending claim for that code with no
+   photo -> duplicate reply for it, `same_photo: false`.
+5. If not `claims_open`: `'Claims are closed.'`
+6. Code unknown or points < 0: `'Unknown bonus code <CODE>.'`
+7. No photo and not a combo: `'A photo is required for bonus <CODE>.'`
+8. Photo path not exactly `claims/r<own id>/<name>.<ext>` (name `[0-9A-Za-z_-]+`, ext 1-5
    letters/digits) or the file is not in R2: `'Photo does not belong to this rider.'`
-7. Already approved: `'Bonus <CODE> is already approved for you.'`; when `rider_sees_status` is off the
+9. Already approved: `'Bonus <CODE> is already approved for you.'`; when `rider_sees_status` is off the
    wording is `'Bonus <CODE> was already received. No need to send it again.'`
-8. Attempts >= max: `'You have used all <n> attempts for bonus <CODE>. See rally staff.'`
-9. Insert with `note` trimmed (empty -> null), `taken_at` if it parses as a time (else null),
-   `submitted_by = last_actor = 'rider <number>'`. Reply `{ claim_id, status: 'pending', duplicate: false }`
-   (`'received'` when results are hidden).
+10. Attempts >= max: `'You have used all <n> attempts for bonus <CODE>. See rally staff.'`
+11. Insert with `note` trimmed (empty -> null), `taken_at` if it parses as a time (else null),
+    `photo_sha256`, `submitted_by = last_actor = 'rider <number>'`. Reply
+    `{ claim_id, status: 'pending', duplicate: false, same_photo: false }` (`'received'` when results
+    are hidden). Two sends at once: a unique-index conflict on `client_id` or `claims_same_photo` is
+    answered with the duplicate reply for the claim that won, never with an error.
+
+The photo check is best effort: a phone may re-encode a photo each time it is picked, giving a new
+fingerprint. The client id is the guarantee for retries of one send.
 
 **`GET /api/rider/photo?path=<key>`**: the key must be the `photo_path` of one of this rider's claims
 (including photos staff added for them), else 404 `Photo not found.` Streams the file (5.8). The page
@@ -578,50 +591,36 @@ One private bucket, three key prefixes:
   Admin and Bonuses only for admins, Leader board for everyone except a scouter who is not a scorer;
   a `Sign out` link to `/cdn-cgi/access/logout`, aligned right, when signed in.
 
-### 6.3 Phone-side outbox and offline page (`outbox-core.js`, `sw.js`)
+### 6.3 Sending with poor signal (rider page)
 
-This is what makes the rider page work with no signal.
-
-**Outbox** (`outbox-core.js`, a classic script that sets `globalThis.RallyOutbox`, loaded by
-`rider.html` with `<script src="outbox-core.js">` before its module, and by `sw.js` with `importScripts`):
-- IndexedDB database `rally`, stores `outbox` (key `client_id`) and `session` (key `token`, the last
-  session reply and when it was saved).
-- Item: `{ client_id, token, bonus_code, note, taken_at, photo (Blob or null), ext, type,
-  photo_path (null until uploaded), state, error, tries, created_at }`. `state` is `waiting`,
-  `sending`, `failed` (the server refused it; kept so the rider sees why) or `sent`.
-- `add(item)`: saves it as `waiting`. The photo is the shrunk blob, so items stay small (about 0.5 MB).
-  On first use the page asks `navigator.storage.persist()` (best effort).
-- `flush()`: one run at a time (a lock in IndexedDB, expiring after 2 minutes, so the page and the
-  service worker never send the same item twice). For each `waiting` item, oldest first:
-  (1) photo not uploaded -> `PUT /api/rider/photo/<client_id>.<ext>`, save `photo_path`;
-  (2) `POST /api/rider/submit`. A network failure stops the run and leaves the item `waiting`. A 4xx
-  reply with an `error` marks it `failed` with that message (a `duplicate: true` reply is a success).
-  Success marks it `sent` and drops the photo blob; `sent` items are removed once a session reply
-  shows that `client_id` in the bonus history.
-- `list(token)`, `remove(client_id)` (rider removes a `failed` item), `saveSession(token, reply)`,
-  `loadSession(token)`.
-- Retry: the page calls `flush()` on load, on `online`, on `visibilitychange` to visible, after
-  `add()`, and on a timer while anything is `waiting` (15 s, 30 s, 60 s, then every 2 min).
-  Where Background Sync exists (Chrome on Android), the page also registers sync tag `rally-outbox`
-  and `sw.js` runs `flush()` on it, so items send even after the page is closed. iPhones send while
-  the page is open, so riders are told to add it to the Home Screen and open it at stops.
-- If IndexedDB is not available (some private modes), the page falls back to keeping one entry in
-  memory and says `This browser cannot save entries offline. Keep this page open until it sends.`
-
-**Service worker** (`sw.js`, registered by `rider.html`, scope `/`):
-- Cache `rally-shell-<version>` holds `rider.html`, `lib.js`, `outbox-core.js`, `styles.css`,
-  `manifest.webmanifest` and the icons. HTML and JS are network-first with a 4 s timeout, falling
-  back to the cache, so a deploy shows up as soon as there is signal and the page still opens without it.
-- `/photos/ref/*` is cache-first (cache `rally-ref`), so a reference photo seen once shows offline.
-- Never caches `/api/*` or anything under `/staff/` (those pass straight to the network).
-- `sync` event `rally-outbox` -> `RallyOutbox.flush()`.
-
-`manifest.webmanifest`: name `SNAFU Rally`, `display: standalone`, the two icons, and **no
-`start_url`**, so it defaults to the page address, which holds the rider's token (6.5). `rider.html`
-also has `<link rel="apple-touch-icon" href="icon-192.png">`. The service worker matches cached
-`rider.html` with `ignoreSearch: true`, so the page opens offline whatever the token. On iPhones the
-Home Screen app keeps its own outbox, separate from Safari's, so riders should use the icon for
-everything once they add it (section 13).
+Dead simple on purpose: no outbox, no service worker, nothing sends by itself. The rider takes the
+photo with no signal and taps Submit when back in coverage. (An offline outbox is listed for future
+consideration in section 10.)
+- The photo input (`accept="image/*"`) offers the camera or the photo library. The camera works with
+  no signal, so a rider can pick a photo on the open page while offline, or take photos with the
+  phone's camera app and pick them later from the library. `taken_at` (the file time) tells the
+  scorer when the photo was taken.
+- **Draft** (in memory, at most one per bonus, kept while the page is open):
+  `{ clientId, bonusCode, file, sha256, shrunk, photoPath }`.
+  Picking a photo starts a new draft: `clientId = newId()`, and `sha256` = SHA-256 of the original
+  file bytes (`crypto.subtle.digest`, lower-case hex), or null if hashing fails.
+- **Submit**: shrink once (kept on the draft); upload unless `photoPath` is set
+  (`PUT /api/rider/photo/<clientId>.<ext>`); then `POST /api/rider/submit` with `client_id` and
+  `photo_sha256`. A network failure keeps the draft and shows
+  `No signal or the server could not be reached. Your photo is kept - tap Submit again when you have coverage.`
+  Tapping Submit again reuses the same upload and the same client id, so the server sees a retry, not
+  a new attempt.
+- **Double sends are detected by the server** (5.4): the same client id (a retry of this draft), the
+  same photo for the same bonus (the rider picked it again, for example after the page reloaded and
+  the draft was lost), or a second combo send while one is pending. No claim is added and no attempt
+  is used. The page shows, by the returned status:
+  pending -> `Already received: <CODE>. No need to send it again.`;
+  approved -> `Already approved: <CODE>. No need to send it again.`;
+  denied -> `You already sent this photo for <CODE> and it was denied. Take a new photo to try again.`;
+  received (results hidden) -> `Already received: <CODE>. No need to send it again.`
+- If the page is closed or reloaded, the draft is gone: the rider picks the photo again from the
+  library and submits; the photo check catches a repeat.
+- `online` event while a draft is unsent: `Signal is back - you can submit now.`
 
 ### 6.4 `index.html`
 Title "Rally Scoring". Card: "Riders: use the personal link the rally staff sent you." and links to
@@ -631,41 +630,34 @@ leader board, scorer review, activity, admin, `Bonuses (admins)`, `Scouting (ref
 ### 6.5 `rider.html` (most important; beginners on phones)
 - `<meta name="referrer" content="no-referrer">` (the address holds the token).
 - Token from `?t=`, also saved to `localStorage.rally_token`; if absent, read from localStorage. The
-  token stays in the address on purpose: on iPhones a Home Screen icon is a separate app with its own
-  storage, so the icon only works because the address it saved holds the token. Wrap storage in
-  try/catch. No token: `'Open this page from your personal rider link.'`
-- Loading: `GET /api/rider/session`; save the reply with `saveSession`. Network failure -> show the saved
-  copy with `No signal - showing your list from <ago(saved_at)>.` (warn). Nothing saved and no signal:
-  `No signal. Open this page again when you have coverage.` A 401 shows its message and stops.
+  token stays in the address on purpose, so a bookmark or Home Screen shortcut keeps working (on
+  iPhones a Home Screen shortcut has its own storage). Wrap storage in try/catch. No token:
+  `'Open this page from your personal rider link.'`
+- Loading: `GET /api/rider/session`. A failed first load shows
+  `No signal. Open this page again when you have coverage.` A failed reload keeps the list on screen
+  and shows `No signal - the list may be out of date.` (warn). A 401 shows its message and stops.
 - Header: event name (also `document.title`) and `Rider <n> - <name>`.
-- **Outbox banner** (`#outbox`), shown while the outbox has `waiting` or `sending` items:
-  `<n> bonus(es) saved on your phone, waiting to send. They send by themselves when you have signal.`
-  and a `Send now` button (runs `flush()`). While sending: `Sending...`. Failed items: separate warn line
-  `<n> bonus(es) were not accepted. Open them to see why.`
 - **Score card** at top: big total + `pts`; line joined with ` - `:
   `N bonus(es) approved`, `N waiting for review` (pending and not counted), `includes a X% penalty`.
   Hidden if `session.score` is null.
 - If claims closed: warn message `'Claims are closed.'`
 - **List view**: tabs `To get`, `Claimed`, `All`, each with a count. "Claimed" = counted, approved,
-  pending, denied, or has an outbox item (waiting/sending/sent). "To get" = not claimed, or denied with
+  pending or denied. "To get" = not claimed, or denied with
   attempts left (so that one is in both tabs; the badge says it can be sent again). Grouped `All`
   lists it once, under `To get`. On `All`, checkbox "Group claimed bonuses together" shows headings
   `To get (n)` / `Claimed (n)`. Filter and group choice are remembered in `localStorage.rally_list_prefs`
   (default `{filter:'all', group:true}`). Search box filters by code or name. Empty states:
   `No bonuses match.` / `Nothing left to get - every bonus is claimed.` / `No bonuses claimed yet.`
 - Each bonus row: monospace code, name, `<points> pts` (+ ` - combo`), and a badge (first that applies):
-  outbox failed `Not accepted - open to see why` (`.badge.failed`); outbox waiting/sending
-  `Saved on phone - sending` (`.badge.waiting`); approved `Approved`; counted `Counted - all parts approved`;
+  unsent draft `Photo picked - not sent yet` (`.badge.draft`); approved `Approved`; counted `Counted - all parts approved`;
   pending `Waiting for review`; denied `Denied - you can try again` or `Denied - no attempts left`;
   received `Received`.
 - **Claim view** (tap a bonus): back link "<- All bonuses", code + name,
-  `<pts> pts - X of N attempts used` (outbox items not yet in the history count as used),
+  `<pts> pts - X of N attempts used`,
   description, a **Show reference photo** button when the bonus has `ref_photo` (loads it on tap into
   `#c-ref-img`; toggles to "Hide reference photo"; failure shows `The photo could not load. Try again when you have signal.`
   and resets), then **Your submissions** (`#c-history`, hidden when empty):
-  - outbox items first: `Saved on phone - waiting to send` / `Sending...` / `Not accepted: <error>`
-    with a `Remove` button (confirm `Remove this entry from your phone?`), and the photo from the blob;
-  - then history entries, newest first: status badge (`Approved` / `Waiting for review` / `Denied` /
+  - history entries, newest first: status badge (`Approved` / `Waiting for review` / `Denied` /
     `Received`), `sent <time>` plus ` by rally staff` when `by_staff`, `Reason: <reason>` for denied
     ones, and either `No photo` / `No photo (combo)` or a **Show photo** button. Tapping it fetches
     `GET /api/rider/photo?path=` with the token header (button shows "Loading photo..."), shows it as
@@ -674,21 +666,21 @@ leader board, scorer review, activity, admin, `Bonuses (admins)`, `Scouting (ref
   - Then the form: photo input `accept="image/*"` with label "(required)" or "(not needed for a combo)",
     preview image, optional note (max 500), big "Submit bonus" button.
   - Blocked (form hidden, warn shown): claims closed; already approved; combo already counted; out of
-    attempts (`'You have used all attempts for this bonus. See rally staff.'`); an outbox item for this
-    bonus is still waiting (`'This bonus is saved on your phone and will send by itself.'`).
+    attempts (`'You have used all attempts for this bonus. See rally staff.'`).
+  - A draft stays with its bonus while the page is open: leaving the bonus view and coming back shows
+    the picked photo and the Submit button again.
 - **Hidden results** (admin flags): `score` null hides the score card. Status `'received'` counts as
   Claimed (not To get), and the bonus page shows
   `You sent this bonus already. Send it again only if rally staff ask you to.` with the form still
   available (the rider cannot tell a denied one).
-- **Submit**: require a photo unless combo (`'Add a photo first.'`); disable the button;
-  "Preparing photo..." -> `shrinkImage` -> `add({ client_id: newId(), ... , taken_at: file.lastModified as ISO })`
-  -> back to the list with `Saved: <CODE>. It sends by itself when you have signal.` -> `flush()`.
-  When the outbox sends it and the session reloads: `Received: <CODE>. It will show as approved once a scorer reviews it.`
-  (or `Received: <CODE>.` when results are hidden). One message area (`#msg`) shows the latest.
-- `online` event: `'Signal is back - sending your saved bonuses.'` when the outbox has items.
-- On `visibilitychange` to visible: `flush()`, then reload the session when the list view is showing.
-- Registers `sw.js` and, where supported, Background Sync. Link `Add this page to your Home Screen`
-  opens a short how-to (iPhone: Share -> Add to Home Screen; Android: menu -> Add to Home screen).
+- **Submit** (draft flow, 6.3): require a photo unless combo (`'Add a photo first.'`); disable the
+  button; "Preparing photo..." -> shrink -> "Sending photo..." -> upload -> "Saving..." -> submit, with
+  `taken_at` from `file.lastModified`. On success: clear the draft, reload the session, back to the
+  list with `Received: <CODE>. It will show as approved once a scorer reviews it.` (or
+  `Received: <CODE>.` when results are hidden). A duplicate reply clears the draft and shows its
+  message from 6.3. A rule refusal shows its message and keeps the draft (the rider may need to pick
+  another photo). A network failure keeps the draft (6.3). One message area (`#msg`) shows the latest.
+- On `visibilitychange` to visible: reload the session when the list view is showing.
 
 ### 6.6 `staff/scorer.html`
 - `currentStaff()`. Not a scorer -> nav + `<email> is not on the scorer list. Ask the organizer to add it.`
@@ -806,13 +798,13 @@ the last table and adds `No signal - last updated <ago>.`
 CSS variables with light and `prefers-color-scheme: dark` palettes (bg, card, text, muted, line,
 accent, ok/warn/err + backgrounds, info-bg). `[hidden] { display:none !important }`. System font 16px.
 `main` max-width 860px. Classes: `.card`, `.stack`, `.row`, `.grow`, `.muted`, `.msg` (+ `.ok/.error/.warn`),
-`.badge` (+ `.approved/.pending/.denied/.received/.waiting/.failed`), `.list`, `.bonus-btn`,
+`.badge` (+ `.approved/.pending/.denied/.received/.draft`), `.list`, `.bonus-btn`,
 `.bonus-code` (monospace bold), `.photo-preview`, `.claim` (140px grid, single column under 520px),
 `.nav`, `.tabs` (active = filled accent), `.table-wrap`, `.num`, `.big-board`, `.big`, button variants
 `.secondary/.danger/.ok/.link`, `.score-card`, `.score-total` (2rem), `.check`, `.group-head` (uppercase
 muted heading), `table.data` (dense 0.9rem, sticky header, `td.wrap` for long text, `img.thumb` 44px,
 `.row-actions`), `.th-sort` with `aria-sort` arrows, `tr.attention` (warn background), `.wide`
-(max-width 1280px), `.tiles` / `.tile`, `.view-switch`, `h3`, `.history-item`, `.outbox-banner`,
+(max-width 1280px), `.tiles` / `.tile`, `.view-switch`, `h3`, `.history-item`,
 `dialog.editor`, `dialog.compare` + `.compare-photos`, `button.open-claim`, `.bonus-btn.done` (scout
 page, dimmed), `.review-group` / `.review-item` (bonuses page review queue).
 
@@ -927,9 +919,14 @@ create riders 1 and 2, bonuses from the samples, a scorer, an admin, a scouter a
   `last_seen_at` not rewritten within a minute; hidden score and results: score null, every status
   `received`, no reasons, no `counted`, no result words anywhere in the JSON); upload (key by rider id,
   retry does not overwrite, size, type and file sniff); submit rules in order (unknown code, penalty
-  code, photo required, photo of another rider or missing from R2, retries by client id, max attempts,
-  already approved, closed); two submits at once cannot pass the attempt limit; own photos only;
-  new link: old token refused, photos still viewable with the new one.
+  code, photo required, photo of another rider or missing from R2, max attempts, already approved,
+  closed); double sends: same client id, same photo fingerprint for the same bonus (new client id),
+  second combo send while one is pending - each answered `duplicate: true` with the existing status,
+  no new claim, no attempt used, including after claims close and for a denied claim; the same photo
+  for a different bonus is allowed; a bad fingerprint is `Bad request.`; two sends at once with the same
+  client id or the same photo make one claim and both get a success reply; two different submits at
+  once cannot pass the attempt limit; own photos only; new link: old token refused, photos still
+  viewable with the new one.
 - `scorer.test.ts`: decide rules and messages (deny needs a reason, no approved -> denied, revert,
   second approved claim refused, two scorers at once: one wins, the other gets a message); add claim
   (penalties, staff photo key must exist); rider summary (order, combos counted, pending note data);
@@ -957,18 +954,19 @@ create riders 1 and 2, bonuses from the samples, a scorer, an admin, a scouter a
 `harness.mjs` starts `wrangler dev --env dev --port 8788 --persist-to tmp/test-state` (fresh state
 each run), applies migrations, loads `tests/seed.sql`, and opens browser contexts: riders by link,
 staff with `extraHTTPHeaders: { 'X-Dev-Email': ... }`. Tests fail on page errors. Tests:
-1. rider: submit with photo; `Saved` then `Received`; one upload, one claim.
-2. rider offline: `context.setOffline(true)`, submit -> `Saved on phone - sending` badge and banner;
-   reload while offline -> page opens from the service worker with the saved list and the entry;
-   back online -> it sends by itself (no tap), one upload, one claim, badge becomes `Waiting for review`.
-3. rider: an entry the server refuses (claims closed meanwhile) shows `Not accepted: Claims are closed.`
-   and can be removed.
+1. rider: submit with photo -> `Received`; one upload, one claim with the photo fingerprint.
+2. rider poor signal: pick a photo, `context.setOffline(true)`, Submit -> the "photo is kept" message,
+   the draft badge, no claim; back online -> `Signal is back - you can submit now.`; Submit -> one
+   upload and one claim with the first client id (a dropped upload or a dropped submit reply is
+   retried the same way and still gives one claim).
+3. rider double send: after a successful send, reload the page and pick the same photo for the same
+   bonus -> `Already received: <CODE>. No need to send it again.`, still one claim and one attempt used.
 4. rider: combo without a photo; approved bonus blocked; bad link explains itself; no token in any
    request URL.
 5. rider: score at the top; claimed bonuses grouped, filtered and remembered.
 6. rider: past submissions with the reason, and the photo on tap (no photo traffic before the tap;
    missing photo says so; failure lets the rider retry).
-7. rider: reference photo on tap, and again offline after it was seen once.
+7. rider: reference photo on tap; a failed load says so and can be tried again.
 8. rider: admin hides the score and results; the page then says only "Received".
 9. scorer: pending claim with photo; deny needs a reason; approve calls the route. Nav has no Admin
    link for a plain scorer.
@@ -1030,7 +1028,14 @@ ARSN,WXYZ
 - Location check against bonus coordinates. (Planned approach when resumed: capture device GPS at
   photo time in the app, since EXIF GPS is unreliable from mobile browsers; compute distance on the
   server; flag for the scorer instead of auto-denying.)
-- Offline outbox for the scout page (scouters keep the retry-safe draft, 12.3).
+- **For future consideration: an offline outbox.** Left out to keep the rider page dead simple. The
+  idea, if it is ever wanted: a service worker keeps the page shell (so the page opens with no
+  signal), unsent bonuses (shrunk photo, client id, fingerprint) wait in IndexedDB on the phone and
+  send by themselves on `online`, on returning to the page, on a retry timer, and through Background
+  Sync where the browser has it. The server side needs no change: the duplicate detection in 5.4
+  already makes any number of resends safe. Watch-outs found when it was designed: an iPhone Home
+  Screen app has storage separate from Safari's; entries still on a phone are refused once claims
+  close; the scout page would want the same.
 - Printable QR codes for rider packets.
 - Bonus availability windows / time checks.
 - Combos of combos (one level only).
@@ -1048,9 +1053,10 @@ ARSN,WXYZ
    harmless (migrations already applied are skipped).
 3. With the `samples/` CSVs, a rider can submit from a phone, a scorer can approve, and the leader
    board shows the score (ABCD + WXYZ approved = 175 with combo ARSN).
-4. On a real iPhone and a real Android phone: with airplane mode on, open the rider page from the
-   Home Screen icon, submit a bonus, close and reopen the page (list and saved entry still show), turn
-   airplane mode off and open the page: the bonus sends without tapping anything.
+4. On a real iPhone and a real Android phone: open the rider page, turn on airplane mode, take a photo
+   for a bonus and tap Submit (the page says the photo is kept); turn airplane mode off and tap Submit
+   again: one claim. Then reload, pick the same photo for that bonus and submit: `Already received`,
+   still one claim.
 
 ---
 
@@ -1291,14 +1297,12 @@ see only the scout page. A line under the heading links to the Bonuses page.
 - **Week before:** final deploy; bonuses, combos, riders and reference photos loaded; send rider links.
 - **Day before:** every scorer and admin opens `/staff/scorer.html` on the device they will use and
   signs in (the session lasts a week).
-- **Riders' meeting:** each rider opens their link with signal, adds it to the Home Screen, opens it
-  once from the icon (this stores the page on the phone), and from then on uses only the icon. The
-  Activity page shows who has opened their link.
-- **During the rally:** scorers keep Review open. Riders who lose signal just keep submitting; entries
-  send by themselves. iPhone riders open the page at stops to let it send.
-- **At the finish:** keep claims open until every rider is in and their page shows nothing waiting to
-  send. An entry still saved on a phone is refused once claims close (`Claims are closed.`). Late
-  arrivals are handled with penalties, not by closing claims early.
+- **Riders' meeting:** each rider opens their link with signal; the Activity page shows who has
+  opened it. Tell riders: with no signal, take the photo anyway
+  (in the page or the camera app) and submit when you have coverage; tapping Submit twice is fine.
+- **During the rally:** scorers keep Review open.
+- **At the finish:** keep claims open until every rider is in and has sent everything. Late arrivals
+  are handled with penalties, not by closing claims early.
 - **After:** close claims; finish reviewing; `npm run export`;
   download the reference photo zip; turn score and results on for riders when announcing.
 
