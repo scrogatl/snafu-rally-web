@@ -5,6 +5,11 @@ import type { Ctx } from './context';
 import { readJson } from './context';
 import { RuleError, json } from './errors';
 import { DEV_COOKIE, looksLikeEmail } from './auth';
+import * as pub from './public';
+import * as rider from './rider';
+import * as scorer from './scorer';
+import * as admin from './admin';
+import * as scout from './scout';
 
 export type Role =
   | 'public'
@@ -45,62 +50,57 @@ const devLogin: Handler = async (ctx) => {
   return json({ email: email || null }, 200, { 'Set-Cookie': cookie });
 };
 
-// Placeholder for routes built in later steps of the rebuild.
-const notBuilt: Handler = async () => {
-  throw new RuleError(501, 'Not built yet.');
-};
-
 // ---- The table ---------------------------------------------------------------------------------
 
 export const ROUTES: Route[] = [
-  { method: 'GET', path: '/api/public/leaderboard', role: 'public', handler: notBuilt },
-  { method: 'GET', path: '/photos/ref/<key>', role: 'public', handler: notBuilt },
+  { method: 'GET', path: '/api/public/leaderboard', role: 'public', handler: pub.publicLeaderboard },
+  { method: 'GET', path: '/photos/ref/<key>', role: 'public', handler: pub.refPhoto },
 
-  { method: 'GET', path: '/api/rider/session', role: 'rider', handler: notBuilt },
-  { method: 'PUT', path: '/api/rider/photo/<client_id>.<ext>', role: 'rider', handler: notBuilt },
-  { method: 'POST', path: '/api/rider/submit', role: 'rider', handler: notBuilt },
-  { method: 'GET', path: '/api/rider/photo', role: 'rider', handler: notBuilt },
+  { method: 'GET', path: '/api/rider/session', role: 'rider', handler: rider.session },
+  { method: 'PUT', path: '/api/rider/photo/<client_id>.<ext>', role: 'rider', handler: rider.uploadPhoto },
+  { method: 'POST', path: '/api/rider/submit', role: 'rider', handler: rider.submit },
+  { method: 'GET', path: '/api/rider/photo', role: 'rider', handler: rider.ownPhoto },
 
   { method: 'GET', path: '/api/staff/me', role: 'staff', handler: me },
-  { method: 'GET', path: '/api/staff/claims', role: 'scorer', handler: notBuilt },
-  { method: 'POST', path: '/api/staff/claims/<id>/decide', role: 'scorer', handler: notBuilt },
-  { method: 'POST', path: '/api/staff/claims', role: 'scorer', handler: notBuilt },
-  { method: 'PUT', path: '/api/staff/photo/<uuid>.<ext>', role: 'scorer', handler: notBuilt },
-  { method: 'GET', path: '/api/staff/photo', role: 'staff', handler: notBuilt },
-  { method: 'GET', path: '/api/staff/riders', role: 'scorer', handler: notBuilt },
-  { method: 'GET', path: '/api/staff/bonuses', role: 'scorer', handler: notBuilt },
-  { method: 'GET', path: '/api/staff/settings', role: 'scorer', handler: notBuilt },
-  { method: 'GET', path: '/api/staff/summary/<rider_number>', role: 'scorer', handler: notBuilt },
-  { method: 'GET', path: '/api/staff/activity', role: 'scorer', handler: notBuilt },
-  { method: 'GET', path: '/api/staff/leaderboard', role: 'scorer', handler: notBuilt },
+  { method: 'GET', path: '/api/staff/claims', role: 'scorer', handler: scorer.listClaims },
+  { method: 'POST', path: '/api/staff/claims/<id>/decide', role: 'scorer', handler: scorer.decide },
+  { method: 'POST', path: '/api/staff/claims', role: 'scorer', handler: scorer.addClaim },
+  { method: 'PUT', path: '/api/staff/photo/<uuid>.<ext>', role: 'scorer', handler: scorer.uploadStaffPhoto },
+  { method: 'GET', path: '/api/staff/photo', role: 'staff', handler: scorer.staffPhoto },
+  { method: 'GET', path: '/api/staff/riders', role: 'scorer', handler: scorer.riders },
+  { method: 'GET', path: '/api/staff/bonuses', role: 'scorer', handler: scorer.bonuses },
+  { method: 'GET', path: '/api/staff/settings', role: 'scorer', handler: scorer.settings },
+  { method: 'GET', path: '/api/staff/summary/<rider_number>', role: 'scorer', handler: scorer.summary },
+  { method: 'GET', path: '/api/staff/activity', role: 'scorer', handler: scorer.activity },
+  { method: 'GET', path: '/api/staff/leaderboard', role: 'scorer', handler: scorer.staffLeaderboard },
 
-  { method: 'PUT', path: '/api/staff/settings', role: 'admin', handler: notBuilt },
-  { method: 'GET', path: '/api/staff/admin/riders', role: 'admin', handler: notBuilt },
-  { method: 'POST', path: '/api/staff/admin/riders', role: 'admin', handler: notBuilt },
-  { method: 'PUT', path: '/api/staff/admin/riders/<id>', role: 'admin', handler: notBuilt },
-  { method: 'DELETE', path: '/api/staff/admin/riders/<id>', role: 'admin', handler: notBuilt },
-  { method: 'POST', path: '/api/staff/admin/riders/<rider_number>/new-link', role: 'admin', handler: notBuilt },
-  { method: 'POST', path: '/api/staff/admin/import/riders', role: 'admin', handler: notBuilt },
-  { method: 'POST', path: '/api/staff/admin/bonuses', role: 'admin', handler: notBuilt },
-  { method: 'PUT', path: '/api/staff/admin/bonuses/<CODE>', role: 'admin', handler: notBuilt },
-  { method: 'DELETE', path: '/api/staff/admin/bonuses/<CODE>', role: 'admin', handler: notBuilt },
-  { method: 'PUT', path: '/api/staff/admin/bonuses/<CODE>/photo', role: 'admin', handler: notBuilt },
-  { method: 'DELETE', path: '/api/staff/admin/bonuses/<CODE>/photo', role: 'admin', handler: notBuilt },
-  { method: 'POST', path: '/api/staff/admin/import/bonuses', role: 'admin', handler: notBuilt },
-  { method: 'PUT', path: '/api/staff/admin/combos/<CODE>', role: 'admin', handler: notBuilt },
-  { method: 'POST', path: '/api/staff/admin/import/combos', role: 'admin', handler: notBuilt },
-  { method: 'POST', path: '/api/staff/admin/delete-all', role: 'admin', handler: notBuilt },
-  { method: 'GET', path: '/api/staff/admin/scouters', role: 'admin', handler: notBuilt },
-  { method: 'POST', path: '/api/staff/admin/scouters', role: 'admin', handler: notBuilt },
-  { method: 'PUT', path: '/api/staff/admin/scouters/<email>', role: 'admin', handler: notBuilt },
-  { method: 'DELETE', path: '/api/staff/admin/scouters/<email>', role: 'admin', handler: notBuilt },
-  { method: 'GET', path: '/api/staff/admin/candidates', role: 'admin', handler: notBuilt },
-  { method: 'POST', path: '/api/staff/admin/candidates/<id>/decide', role: 'admin', handler: notBuilt },
+  { method: 'PUT', path: '/api/staff/settings', role: 'admin', handler: admin.saveSettings },
+  { method: 'GET', path: '/api/staff/admin/riders', role: 'admin', handler: admin.adminRiders },
+  { method: 'POST', path: '/api/staff/admin/riders', role: 'admin', handler: admin.addRider },
+  { method: 'PUT', path: '/api/staff/admin/riders/<id>', role: 'admin', handler: admin.editRider },
+  { method: 'DELETE', path: '/api/staff/admin/riders/<id>', role: 'admin', handler: admin.deleteRider },
+  { method: 'POST', path: '/api/staff/admin/riders/<rider_number>/new-link', role: 'admin', handler: admin.newLink },
+  { method: 'POST', path: '/api/staff/admin/import/riders', role: 'admin', handler: admin.importRiders },
+  { method: 'POST', path: '/api/staff/admin/bonuses', role: 'admin', handler: admin.addBonus },
+  { method: 'PUT', path: '/api/staff/admin/bonuses/<CODE>', role: 'admin', handler: admin.editBonus },
+  { method: 'DELETE', path: '/api/staff/admin/bonuses/<CODE>', role: 'admin', handler: admin.deleteBonus },
+  { method: 'PUT', path: '/api/staff/admin/bonuses/<CODE>/photo', role: 'admin', handler: admin.setBonusPhoto },
+  { method: 'DELETE', path: '/api/staff/admin/bonuses/<CODE>/photo', role: 'admin', handler: admin.removeBonusPhoto },
+  { method: 'POST', path: '/api/staff/admin/import/bonuses', role: 'admin', handler: admin.importBonuses },
+  { method: 'PUT', path: '/api/staff/admin/combos/<CODE>', role: 'admin', handler: admin.setCombo },
+  { method: 'POST', path: '/api/staff/admin/import/combos', role: 'admin', handler: admin.importCombos },
+  { method: 'POST', path: '/api/staff/admin/delete-all', role: 'admin', handler: admin.deleteAll },
+  { method: 'GET', path: '/api/staff/admin/scouters', role: 'admin', handler: scout.listScouters },
+  { method: 'POST', path: '/api/staff/admin/scouters', role: 'admin', handler: scout.addScouter },
+  { method: 'PUT', path: '/api/staff/admin/scouters/<email>', role: 'admin', handler: scout.renameScouter },
+  { method: 'DELETE', path: '/api/staff/admin/scouters/<email>', role: 'admin', handler: scout.removeScouter },
+  { method: 'GET', path: '/api/staff/admin/candidates', role: 'admin', handler: scout.listCandidates },
+  { method: 'POST', path: '/api/staff/admin/candidates/<id>/decide', role: 'admin', handler: scout.decideCandidate },
 
-  { method: 'GET', path: '/api/staff/scout/session', role: 'scouter', handler: notBuilt },
-  { method: 'PUT', path: '/api/staff/scout/photo/<CODE>/<client_id>.<ext>', role: 'scouter', handler: notBuilt },
-  { method: 'POST', path: '/api/staff/scout/submit', role: 'scouter', handler: notBuilt },
-  { method: 'GET', path: '/api/staff/scout/leaderboard', role: 'scouter_or_admin', handler: notBuilt },
+  { method: 'GET', path: '/api/staff/scout/session', role: 'scouter', handler: scout.scoutSession },
+  { method: 'PUT', path: '/api/staff/scout/photo/<CODE>/<client_id>.<ext>', role: 'scouter', handler: scout.scoutUpload },
+  { method: 'POST', path: '/api/staff/scout/submit', role: 'scouter', handler: scout.scoutSubmit },
+  { method: 'GET', path: '/api/staff/scout/leaderboard', role: 'scouter_or_admin', handler: scout.scoutLeaderboard },
 
   { method: 'POST', path: '/api/dev/login', role: 'dev', handler: devLogin },
 ];

@@ -109,12 +109,12 @@ describe('roles', () => {
     expect(await callJson(adminOnly, { as: SCORER })).toEqual({ status: 403, data: notAdmin });
     expect(await callJson(scouterOnly, { as: ADMIN })).toEqual({ status: 403, data: notScouter });
     expect(await callJson(scoutBoard, { as: SCORER })).toEqual({ status: 403, data: notScouter });
-    // Allowed callers get past the role check (the handlers come in a later step).
-    expect((await call(scorerOnly, { as: SCORER })).status).toBe(501);
-    expect((await call(scorerOnly, { as: ADMIN })).status).toBe(501);
-    expect((await call(adminOnly, { as: ADMIN })).status).toBe(501);
-    expect((await call(scoutBoard, { as: ADMIN })).status).toBe(501);
-    expect((await call(scoutBoard, { as: SCOUTER })).status).toBe(501);
+    // Allowed callers get past the role check.
+    expect((await call(scorerOnly, { as: SCORER })).status).toBe(200);
+    expect((await call(scorerOnly, { as: ADMIN })).status).toBe(200);
+    expect((await call(adminOnly, { as: ADMIN })).status).toBe(200);
+    expect((await call(scoutBoard, { as: ADMIN })).status).toBe(200);
+    expect((await call(scoutBoard, { as: SCOUTER })).status).toBe(200);
   });
 
   it('checks the rider token', async () => {
@@ -122,7 +122,7 @@ describe('roles', () => {
     expect(await callJson('/api/rider/session')).toEqual({ status: 401, data: bad });
     expect(await callJson('/api/rider/session', { token: 'not-a-uuid' })).toEqual({ status: 401, data: bad });
     expect(await callJson('/api/rider/session', { token: crypto.randomUUID() })).toEqual({ status: 401, data: bad });
-    expect((await call('/api/rider/session', { token: TOKEN1 })).status).toBe(501);
+    expect((await call('/api/rider/session', { token: TOKEN1 })).status).toBe(200);
     // A staff sign-in is not a rider token.
     expect((await call('/api/rider/session', { as: ADMIN })).status).toBe(401);
   });

@@ -96,6 +96,7 @@ migrations/0001_initial.sql  the whole database (section 4); later changes are n
 worker/index.ts            fetch handler: security checks, staff page guard, router, error replies
 worker/env.ts              the Env type (bindings and vars)
 worker/context.ts          what a handler gets (Ctx) and readJson() (type and 64 KB checks)
+worker/settings.ts         getSettings() and the settings reply
 worker/routes.ts           THE route table: method, path pattern, role, handler (section 5.3)
 worker/auth.ts             rider token lookup, Access token check, dev sign-in guard, staff role
 worker/errors.ts           RuleError(status, message) and the JSON error reply
@@ -551,6 +552,44 @@ One private bucket, three key prefixes:
   who sent that candidate; anything else 404 `Photo not found.`
 - Copy (candidate approval, 12.1): read the scout object, write it to `bonus/<CODE>/<uuid>.<ext>`.
 - Deletes happen only after the row change that stops using the file has succeeded.
+
+### 5.9 Details settled while building
+
+Small rules and messages the sections above leave open. Same status rules as 5.1.
+- **Text lengths**: notes and reasons over 500 characters: `Notes can be at most 500 characters.` /
+  `Reasons can be at most 500 characters.` Event name at most 100 (`The event name can be at most 100
+  characters.`), rider and scouter names at most 100 (`Names can be at most 100 characters.`), bonus
+  names 200, descriptions 2000.
+- **Decide**: deciding a claim to the status it already has: `This claim is already <status>.` If the
+  guarded update changes nothing and the checks then pass:
+  `Someone else changed this claim a moment ago. Refresh and check it again.`
+- **Add a claim**: a `photo_path` that is not a `claims/staff/` key from the upload route, or is missing:
+  `Photo not found. Add it again.`
+- **Staff photo view**: a `claims/...` key is served only when some claim's `photo_path` is that key.
+- **`GET /api/staff/bonuses`** rows: `code, name, points, description, sort_order, ref_photo_path,
+  ref_photo_url, is_combo, members` (member codes), `needs_photo` (12 rule), `waiting` (pending
+  candidates). Ordered `sort_order` (nulls last), then `code`.
+- **Riders**: an email that is not blank must look like one: `Enter an email address, or leave it
+  blank.`; in an import `Row <n>: email "<x>" is not an email address`. Unknown rider id on edit or
+  delete: 404 `Rider not found.`; delete replies `{ deleted: 1 }`. Add and edit reply the rider row
+  with its token.
+- **Bonuses**: `Points must be a whole number.`, `Order must be a whole number.`; unknown code on edit,
+  delete or photo: 404 `Bonus <CODE> not found.` Add and edit reply the bonus row. Photo set replies
+  `{ path, url }`; photo remove replies `{ removed }`. A stored reference photo gets the extension of
+  its type (`jpg`, `png`, `webp`, `heic`, `heif`).
+- **Imports**: no rows: `No rows to import.`; more than 2000: `Import at most 2000 rows at a time.`
+  Row checks use the page's wording: `Row <n>: rider number "<x>" is not a whole number`,
+  `Row <n>: name is blank`, `Row <n>: rider <n> appears twice`, `Row <n>: "<CODE>" is not 4 letters or
+  3 letters + 1 digit`, `Row <n>: points "<x>" is not a whole number`, `Row <n>: <CODE> appears twice`,
+  `Row <n>: combo <CODE> is not an imported bonus`, `Row <n>: member <CODE> is not an imported bonus`,
+  `Row <n>: a combo cannot include itself`, `Row <n>: <COMBO>/<MEMBER> appears twice`. More than 20
+  problems end with `...and <n> more`.
+- **Delete all** counts the named table before deleting, in the same batch (D1's change count also
+  counts rows removed by cascades and triggers, so it cannot be used for this).
+- **Scouters**: unknown email on rename or remove: 404 `Scouter not found.` Add and rename reply
+  `{ email, name }`.
+- **Candidate approval**: the scout file is missing: `The photo file is missing. Reject it instead.`
+- **Scout session** `mine[].photo_url` is the `/api/staff/photo?path=` link.
 
 ---
 

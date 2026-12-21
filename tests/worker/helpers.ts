@@ -116,3 +116,43 @@ export async function accessToken(
     .setExpirationTime(opts.expiresIn ?? '1h')
     .sign(key);
 }
+
+// ---- Photos ------------------------------------------------------------------------------------
+
+// Smallest bytes that pass the file check for each type.
+export function photoBytes(type = 'image/jpeg', size = 64): Uint8Array {
+  const b = new Uint8Array(size);
+  const set = (arr: number[] | string, at = 0) =>
+    (typeof arr === 'string' ? [...arr].map((c) => c.charCodeAt(0)) : arr).forEach((v, i) => (b[at + i] = v));
+  if (type === 'image/jpeg') set([0xff, 0xd8, 0xff, 0xe0]);
+  if (type === 'image/png') set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  if (type === 'image/webp') { set('RIFF'); set('WEBP', 8); }
+  if (type === 'image/heic') { set([0, 0, 0, 24]); set('ftypheic', 4); }
+  return b;
+}
+
+export async function upload(
+  path: string,
+  opts: { as?: string; token?: string; type?: string; bytes?: Uint8Array; headers?: Record<string, string> } = {},
+): Promise<Response> {
+  const headers: Record<string, string> = { 'X-Rally': '1', 'Content-Type': opts.type || 'image/jpeg', ...(opts.headers || {}) };
+  if (opts.as) headers['X-Dev-Email'] = opts.as;
+  if (opts.token) headers['X-Rider-Token'] = opts.token;
+  return SELF.fetch(`http://localhost${path}`, { method: 'PUT', headers, body: opts.bytes ?? photoBytes(opts.type || 'image/jpeg') });
+}
+
+// Uploads a rider photo and returns its key.
+export async function riderPhoto(token: string, clientId = uuid()): Promise<string> {
+  const res = await upload(`/api/rider/photo/${clientId}.jpg`, { token });
+  if (res.status !== 200) throw new Error(`upload failed: ${res.status} ${await res.text()}`);
+  return ((await res.json()) as { path: string }).path;
+}
+
+export const sha = (c: string) => c.repeat(64).slice(0, 64);
+
+export async function setSettings(values: Record<string, number | string>): Promise<void> {
+  const cols = Object.keys(values);
+  await env.DB.prepare(`update settings set ${cols.map((c) => `${c} = ?`).join(', ')} where id = 1`)
+    .bind(...cols.map((c) => values[c]))
+    .run();
+}
