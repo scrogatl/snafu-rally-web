@@ -1,0 +1,102 @@
+// Fetch handler (SPEC 5.1): staff page guard, write guard, router, role checks, error replies.
+import type { Env } from './env';
+import type { Ctx } from './context';
+import { matchRoute, type Role } from './routes';
+import { RuleError, errorJson, errorReply, json } from './errors';
+import { MSG, devLoginAllowed, riderFromRequest, staffEmail, staffRoles, touchStaffSeen } from './auth';
+
+// Same headers as web/_headers, added to the staff pages the Worker serves (SPEC 6.1).
+export const PAGE_HEADERS: Record<string, string> = {
+  'Content-Security-Policy':
+    "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; script-src 'self'; " +
+    "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  'Referrer-Policy': 'no-referrer',
+  'X-Content-Type-Options': 'nosniff',
+  'Permissions-Policy': 'camera=(self), geolocation=()',
+};
+
+const WRITE_METHODS = new Set(['POST', 'PUT', 'DELETE', 'PATCH']);
+const STAFF_ROLES = new Set<Role>(['staff', 'scorer', 'admin', 'scouter', 'scouter_or_admin']);
+
+function withHeaders(res: Response, headers: Record<string, string>): Response {
+  const out = new Response(res.body, res);
+  for (const [k, v] of Object.entries(headers)) out.headers.set(k, v);
+  return out;
+}
+
+// Writes need X-Rally: 1, and an Origin header (when sent) must be our own origin. This blocks
+// cross-site form posts riding on the Access cookie. No CORS headers are ever sent.
+function writeAllowed(req: Request, url: URL): boolean {
+  if (!WRITE_METHODS.has(req.method)) return true;
+  if (req.headers.get('X-Rally') !== '1') return false;
+  const origin = req.headers.get('Origin');
+  return origin === null || origin === url.origin;
+}
+
+async function staffPage(req: Request, env: Env, url: URL): Promise<Response> {
+  try {
+    await staffEmail(env, req, url);
+  } catch {
+    return new Response('Sign in required. Open this page again to sign in.', {
+      status: 401,
+      headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', ...PAGE_HEADERS },
+    });
+  }
+  const res = await env.ASSETS.fetch(req);
+  return withHeaders(res, { ...PAGE_HEADERS, 'Cache-Control': 'no-store' });
+}
+
+async function api(req: Request, env: Env, url: URL, ectx: ExecutionContext): Promise<Response> {
+  const found = matchRoute(req.method, url.pathname);
+  if (!found) return errorJson(404, 'Not found.');
+  const { route, params } = found;
+
+  // The dev route does not exist outside local development.
+  if (route.role === 'dev' && !devLoginAllowed(env, url)) return errorJson(404, 'Not found.');
+  if (!writeAllowed(req, url)) return errorJson(403, 'Request refused.');
+
+  const ctx: Ctx = {
+    req,
+    env,
+    url,
+    params,
+    rider: null,
+    staff: null,
+    waitUntil: (p) => ectx.waitUntil(p),
+  };
+
+  if (route.role === 'rider') ctx.rider = await riderFromRequest(env, req);
+
+  if (STAFF_ROLES.has(route.role)) {
+    const email = await staffEmail(env, req, url);
+    const staff = await staffRoles(env, email);
+    await touchStaffSeen(env, email);
+    ctx.staff = staff;
+    if (route.role === 'scorer' && !staff.isScorer) throw new RuleError(403, MSG.notScorer);
+    if (route.role === 'admin' && !staff.isAdmin) throw new RuleError(403, MSG.notAdmin);
+    if (route.role === 'scouter' && !staff.isScouter) throw new RuleError(403, MSG.notScouter);
+    if (route.role === 'scouter_or_admin' && !staff.isScouter && !staff.isAdmin) {
+      throw new RuleError(403, MSG.notScouter);
+    }
+  }
+
+  const out = await route.handler(ctx);
+  return out instanceof Response ? out : json(out ?? { ok: true });
+}
+
+export default {
+  async fetch(req: Request, env: Env, ectx: ExecutionContext): Promise<Response> {
+    const url = new URL(req.url);
+    try {
+      if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/photos/')) {
+        return await api(req, env, url, ectx);
+      }
+      if (url.pathname === '/staff' || url.pathname.startsWith('/staff/')) {
+        return await staffPage(req, env, url);
+      }
+      return await env.ASSETS.fetch(req);
+    } catch (err) {
+      return errorReply(err);
+    }
+  },
+} satisfies ExportedHandler<Env>;

@@ -1,23 +1,34 @@
 {
   "name": "snafu-rally-web",
   "version": "1.0.0",
-  "description": "SNAFU rally bonus claims and scoring: static web app + Supabase",
+  "description": "SNAFU rally bonus claims and scoring: Cloudflare Worker + D1 + R2",
   "scripts": {
+    "dev": "wrangler d1 migrations apply snafu-rally --local --env dev && wrangler dev --env dev --port 8787",
     "test:setup": "playwright install chromium",
-    "test": "node --test tests/schema.test.mjs tests/web.test.mjs tests/security.test.mjs",
-    "test:db": "node --test tests/schema.test.mjs",
-    "test:security": "node --test tests/security.test.mjs",
-    "serve": "npx --yes serve web -l 8080"
+    "test": "npm run test:worker && npm run test:web",
+    "test:worker": "vitest run",
+    "test:web": "node --test tests/web/*.test.mjs",
+    "check": "node scripts/check-config.mjs",
+    "deploy": "node scripts/check-config.mjs && wrangler d1 migrations apply snafu-rally --remote && wrangler deploy",
+    "export": "node scripts/export.mjs"
   },
   "author": "",
   "license": "GPL-3.0-or-later",
   "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.13.1",
+    "@cloudflare/workers-types": "^5.20261217.1",
     "@electric-sql/pglite": "^0.5.16",
     "@supabase/supabase-js": "2.45.4",
     "esbuild": "^0.28.2",
     "papaparse": "^5.4.1",
-    "playwright": "^1.63.0"
+    "playwright": "^1.63.0",
+    "typescript": "^7.1.2",
+    "vitest": "^4.1.12",
+    "wrangler": "^4.176.1"
   },
   "private": true,
-  "type": "module"
+  "type": "module",
+  "dependencies": {
+    "jose": "^6.3.1"
+  }
 }

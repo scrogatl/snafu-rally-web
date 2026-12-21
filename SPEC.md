@@ -52,7 +52,7 @@ empty and is loaded from the same CSV files.
 | Access token check | `jose` | current major, bundled into the Worker |
 | CLI / local server | `wrangler` | current 4.x; `wrangler dev` runs Worker, D1 and R2 locally |
 | CSV parsing | PapaParse **5.4.1** | vendored at `web/vendor/papaparse.min.js` (admin pages only, classic script, `window.Papa`) |
-| Worker tests | `vitest` + `@cloudflare/vitest-pool-workers` | the vitest version the pool supports |
+| Worker tests | `vitest` + `@cloudflare/vitest-plugin` | the vitest version the plugin supports (`@cloudflare/vitest-pool-workers` was renamed to this) |
 | Browser tests | `playwright` ^1.63.0 (Chromium) + Node built-in `node:test` | Node 20+ |
 | Types | `typescript`, `@cloudflare/workers-types` | |
 | Deploy | Workers Builds (Cloudflare dashboard, connected to the GitHub repo) runs `npm run deploy` | or `npm run deploy` by hand |
@@ -90,10 +90,12 @@ docs/admin-guide.md        how to run a rally (for admins: setup, scouters, rall
 SPEC.md                    this file
 package.json
 tsconfig.json
-vitest.config.ts           pool-workers config; applies migrations to a fresh D1 per test file
+vitest.config.ts           vitest-plugin config (env.dev); test key pair for Access tokens (8.1)
 wrangler.jsonc             Worker, assets, D1, R2, vars, env.dev (section 7.1)
 migrations/0001_initial.sql  the whole database (section 4); later changes are new numbered files
 worker/index.ts            fetch handler: security checks, staff page guard, router, error replies
+worker/env.ts              the Env type (bindings and vars)
+worker/context.ts          what a handler gets (Ctx) and readJson() (type and 64 KB checks)
 worker/routes.ts           THE route table: method, path pattern, role, handler (section 5.3)
 worker/auth.ts             rider token lookup, Access token check, dev sign-in guard, staff role
 worker/errors.ts           RuleError(status, message) and the JSON error reply
@@ -124,6 +126,8 @@ web/staff/scout.html       scouters: bonuses that need a reference photo, send o
 web/staff/setup.js         shared by admin.html and bonuses.html: CSV checks, edit dialog, error wording,
                            photo file names (bonus code) and the zip maker
 tests/seed.sql             test data for the browser tests
+tests/worker/setup.ts      before every test: reset() D1 and R2, apply the migrations
+tests/worker/helpers.ts    seed(), call(), accessToken() and other test helpers
 tests/worker/*.test.ts     database, routes and security tests (section 8)
 tests/web/harness.mjs      starts wrangler dev (env dev, own local state in tmp/), seeds, opens Chromium
 tests/web/*.test.mjs       browser tests (section 8)
@@ -304,6 +308,10 @@ closed: if Access were ever switched off for a path, staff routes stop working i
 `localhost` or `127.0.0.1`, header `X-Dev-Email` (or cookie `rally_dev_email`, 7.5) is accepted
 instead of the Access token. Only
 `env.dev` sets that var (7.1); `check-config.mjs` refuses to deploy if the top level sets it.
+
+**Test keys**: when var `ACCESS_JWKS` (a JSON key set) is present, the Worker checks Access tokens
+against it instead of fetching Cloudflare's keys. Only the Worker tests set it (8.1);
+`check-config.mjs` refuses it at the top level.
 
 **Roles** (from the email, per request): `admin` (in `scorers` with `is_admin = 1`), `scorer` (in
 `scorers`), `scouter` (in `scouters`, 12.1). Someone can be a scorer and a scouter. Refusals:
@@ -819,6 +827,8 @@ page, dimmed), `.review-group` / `.review-item` (bonuses page review queue).
   "main": "worker/index.ts",
   "compatibility_date": "<the date the build is made>",
   "observability": { "enabled": true },
+  "workers_dev": false,                 // only the custom domain serves the app: the workers.dev
+  "preview_urls": false,                // and preview addresses are not behind Access
   "assets": {
     "directory": "web",
     "binding": "ASSETS",
@@ -828,11 +838,12 @@ page, dimmed), `.review-group` / `.review-item` (bonuses page review queue).
   "d1_databases": [{ "binding": "DB", "database_name": "snafu-rally",
                      "database_id": "REPLACE-WITH-DATABASE-ID", "migrations_dir": "migrations" }],
   "r2_buckets": [{ "binding": "PHOTOS", "bucket_name": "snafu-rally-photos" }],
-  "routes": [{ "pattern": "REPLACE-WITH-RALLY-HOSTNAME", "custom_domain": true }],
+  "routes": [{ "pattern": "app.snafurally.com", "custom_domain": true }],
   "vars": { "ACCESS_TEAM_DOMAIN": "REPLACE-WITH-TEAM.cloudflareaccess.com",
             "ACCESS_AUD": "REPLACE-WITH-ACCESS-AUD" },
   "env": {
     "dev": {                            // local only: npm run dev and the tests
+      "routes": [],                     // never take over the production host
       "d1_databases": [{ "binding": "DB", "database_name": "snafu-rally",
                          "database_id": "local-dev", "migrations_dir": "migrations" }],
       "r2_buckets": [{ "binding": "PHOTOS", "bucket_name": "snafu-rally-photos-dev" }],
@@ -847,7 +858,7 @@ R2 through bindings, and Access tokens are checked against Cloudflare's public k
 
 ### 7.2 One-time setup (README walks through it)
 1. Cloudflare account. A domain on Cloudflare (Cloudflare Registrar, or move the domain's DNS there);
-   the rally uses a host name on it, for example `rally.example.com`. Path rules in Access need it.
+   the rally uses a host name on it: `app.snafurally.com`. Path rules in Access need it.
 2. `npx wrangler login`; `npx wrangler d1 create snafu-rally` (put the id in `wrangler.jsonc`);
    `npx wrangler r2 bucket create snafu-rally-photos`.
 3. Zero Trust: pick a team name (gives `<team>.cloudflareaccess.com`). Settings -> Authentication:
@@ -879,8 +890,10 @@ R2 free storage (10 GB) holds many rallies of 1600 px photos; reading photos cos
 
 ### 7.4 `scripts/check-config.mjs` (no dependencies; run by `npm run deploy`)
 Reads `wrangler.jsonc` (comments stripped). Exit 1 with a plain message naming the field when:
-any top-level value still contains `REPLACE-WITH`; the route pattern contains `example.com`; the
-top-level `vars` has `ALLOW_DEV_LOGIN` at all; `env.dev` uses the production bucket name. Prints
+any top-level value still contains `REPLACE-WITH`; there is no route, or the route pattern contains
+`example.com`; the top-level `vars` has `ALLOW_DEV_LOGIN` or `ACCESS_JWKS` at all; `workers_dev` or
+`preview_urls` is not `false`; `env.dev` uses the production bucket name. Usage
+`node scripts/check-config.mjs [path]` (default `wrangler.jsonc`), so tests can check other files. Prints
 `Config looks ready to deploy.` otherwise.
 
 ### 7.5 Local development
@@ -903,17 +916,25 @@ route table with role `dev`; anywhere else the route answers 404. Load test data
 
 All tests must pass with `npm test` before the work is called done.
 
-### 8.1 Worker tests (`tests/worker/*.test.ts`, vitest + pool-workers)
-`vitest.config.ts` uses the `env.dev` Worker config, reads `migrations/` with `readD1Migrations`, and
-a setup file applies them to each test file's fresh D1. Tests call the real Worker through `SELF.fetch`
-on `http://localhost/...` (dev sign-in header for staff, `X-Rider-Token` for riders). Seed helpers
-create riders 1 and 2, bonuses from the samples, a scorer, an admin, a scouter and a stranger email.
+### 8.1 Worker tests (`tests/worker/*.test.ts`, vitest + vitest-plugin)
+`vitest.config.ts` uses the `env.dev` Worker config and reads `migrations/` with `readD1Migrations`.
+Before every test, `tests/worker/setup.ts` wipes D1 and R2 with `reset()` and applies the migrations,
+so each test starts empty. The config also makes an RS256 key pair per run: the public half goes to
+the Worker as `ACCESS_JWKS`, the private half to the tests as `TEST_ACCESS_PRIVATE_JWK`, so tests sign
+real Access tokens. Tests call the real Worker through `SELF.fetch`
+on `http://localhost/...` (dev sign-in header for staff, `X-Rider-Token` for riders), or on
+`http://app.snafurally.com/...` to check that the dev sign-in is ignored off localhost. `seed()`
+creates riders 1 and 2, bonuses from the samples, a scorer, an admin and a scouter; a stranger email
+is any other.
+- `core.test.ts`: routing (unknown path or method 404, params split as written in 5.3), write guard,
+  JSON type and size, reply headers and no CORS, plain messages for database errors and the 500,
+  staff page guard and headers.
 - `schema.test.ts`: migrations apply to an empty database; code format, lower-case emails, attempts
   1-10, note/reason length; foreign keys enforced (bonus with claims cannot be deleted); one approved
   claim per rider and bonus; status rule and evidence lock triggers; audit events with the actor;
   scoring views (combo auto-counts once, worst penalty scales the score, 175 for ABCD + WXYZ with ARSN).
-- `auth.test.ts`: Access token check with a test key pair and a mocked certs URL: good token, wrong
-  audience, wrong issuer, expired, missing header; dev header and cookie ignored when `ALLOW_DEV_LOGIN`
+- `auth.test.ts`: Access token check with the test key pair: good token, wrong audience, wrong
+  issuer, expired, another key, junk, missing header; dev header and cookie ignored when `ALLOW_DEV_LOGIN`
   is off or the host is not localhost; roles from the tables; `staff_seen` written at most once a minute.
 - `rider.test.ts`: session (penalties hidden, order, history newest first with staff flag and reason,
   `last_seen_at` not rewritten within a minute; hidden score and results: score null, every status

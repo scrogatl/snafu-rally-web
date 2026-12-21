@@ -1,0 +1,55 @@
+// Cloudflare Worker config. Top level = production; env.dev = local (npm run dev) and tests.
+// None of these values are secrets. scripts/check-config.mjs refuses to deploy while any
+// REPLACE-WITH placeholder is left or dev sign-in is switched on at the top level.
+{
+  "name": "snafu-rally",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-17",
+  "observability": { "enabled": true },
+  // Only the custom domain below serves the app. The workers.dev address and preview
+  // addresses are off: they are not behind Cloudflare Access.
+  "workers_dev": false,
+  "preview_urls": false,
+  "assets": {
+    "directory": "web",
+    "binding": "ASSETS",
+    // Serve rider.html as is; never redirect away the ?t= token.
+    "html_handling": "none",
+    "run_worker_first": ["/api/*", "/photos/*", "/staff/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "snafu-rally",
+      "database_id": "REPLACE-WITH-DATABASE-ID",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [{ "binding": "PHOTOS", "bucket_name": "snafu-rally-photos" }],
+  "routes": [{ "pattern": "app.snafurally.com", "custom_domain": true }],
+  "vars": {
+    "ACCESS_TEAM_DOMAIN": "REPLACE-WITH-TEAM.cloudflareaccess.com",
+    "ACCESS_AUD": "REPLACE-WITH-ACCESS-AUD"
+  },
+  "env": {
+    // Local only: npm run dev and the tests.
+    "dev": {
+      // No custom domain: deploying this environment must never take over the production host.
+      "routes": [],
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "snafu-rally",
+          "database_id": "local-dev",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "r2_buckets": [{ "binding": "PHOTOS", "bucket_name": "snafu-rally-photos-dev" }],
+      "vars": {
+        "ACCESS_TEAM_DOMAIN": "dev.invalid",
+        "ACCESS_AUD": "dev",
+        "ALLOW_DEV_LOGIN": "true"
+      }
+    }
+  }
+}
