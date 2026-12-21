@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scouting</title>
+  <link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+<main id="app"><p class="muted">Loading...</p></main>
+
+<template id="page">
+  <header>
+    <h1 id="event-name">Scouting</h1>
+    <p class="muted" id="scout-line"></p>
+    <p id="progress"></p>
+  </header>
+  <div id="page-msg" class="msg" hidden></div>
+
+  <!-- Bonus list -->
+  <section id="list-view" hidden>
+    <div class="card">
+      <div class="tabs" id="tabs" role="tablist">
+        <button type="button" data-tab="needed" role="tab">Needed <span class="count" id="n-needed"></span></button>
+        <button type="button" data-tab="done" role="tab">Done <span class="count" id="n-done"></span></button>
+        <button type="button" data-tab="board" role="tab">Leader board</button>
+      </div>
+      <div id="bonus-pane">
+        <input type="search" id="search" placeholder="Search bonus code or name" autocomplete="off">
+        <ul class="list" id="bonus-list"></ul>
+      </div>
+      <div id="board-pane" hidden>
+        <p class="muted">One point for each of your photos an admin approved as a reference photo.
+          This is the scouter board, not the rider leader board.</p>
+        <div id="board-msg" class="msg" hidden></div>
+        <div class="table-wrap"><table class="data big-board"><thead><tr><th class="num">Place</th><th>Scouter</th>
+          <th class="num">Approved</th><th class="num">Sent</th></tr></thead><tbody id="board"></tbody></table></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- One bonus -->
+  <section id="bonus-view" hidden>
+    <button type="button" class="link" id="back">&larr; All bonuses</button>
+    <div class="card stack">
+      <div>
+        <h2><span class="bonus-code" id="b-code"></span> <span id="b-name"></span></h2>
+        <p class="muted" id="b-meta"></p>
+        <p id="b-desc"></p>
+      </div>
+      <img id="b-ref" class="photo-preview" alt="Approved reference photo" hidden>
+      <div id="b-history" class="stack" hidden>
+        <h3>Your photos</h3>
+        <ul class="list" id="b-history-list"></ul>
+      </div>
+      <div id="b-blocked" class="msg warn" hidden></div>
+      <form id="photo-form" class="stack">
+        <label class="stack">
+          <span><strong>Photo</strong> (required)</span>
+          <input type="file" id="photo" accept="image/*">
+        </label>
+        <img id="preview" class="photo-preview" alt="Selected photo" hidden>
+        <label class="stack">
+          <span>Note for the admin (optional)</span>
+          <textarea id="note" maxlength="500" placeholder="Where you stood, what to look for"></textarea>
+        </label>
+        <button type="submit" class="big" id="send-btn">Send photo</button>
+      </form>
+      <div id="form-msg" class="msg" hidden></div>
+    </div>
+  </section>
+</template>
+
+<script type="module" src="scout.js"></script>
+</body>
+</html>

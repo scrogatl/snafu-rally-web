@@ -51,6 +51,7 @@ button:disabled { opacity: 0.55; cursor: default; }
 .badge.pending { background: var(--warn-bg); color: var(--warn); }
 .badge.denied { background: var(--err-bg); color: var(--err); }
 .badge.received { background: var(--info-bg); color: var(--accent); }
+.badge.draft { background: var(--warn-bg); color: var(--warn); border: 1px dashed var(--warn); }
 .list { list-style: none; margin: 0; padding: 0; }
 .list li { border-bottom: 1px solid var(--line); }
 .list li:last-child { border-bottom: none; }
@@ -68,6 +69,7 @@ button:disabled { opacity: 0.55; cursor: default; }
 .nav a { padding: 8px 12px; border-radius: 8px; color: var(--accent); text-decoration: none; }
 .nav a.active { background: var(--info-bg); font-weight: 600; }
 .nav #sign-out { margin-left: auto; }
+.dev-box { border-style: dashed; }
 .tabs { display: flex; gap: 6px; margin: 8px 0; flex-wrap: wrap; }
 .tabs button { background: transparent; color: var(--accent); }
 .tabs button.active { background: var(--accent); color: var(--accent-text); }

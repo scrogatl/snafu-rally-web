@@ -1,21 +1,7 @@
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Rally Bonuses Admin</title>
-  <link rel="stylesheet" href="styles.css">
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
-</head>
-<body>
-<main id="app" class="wide"><p class="muted">Loading...</p></main>
-<dialog id="edit" class="editor"></dialog>
-
-<script type="module">
-import { sb, $, esc, fmtTime, errorText, showMessage, setupBanner, currentScorer, renderLogin, navBar, wireSignOut,
-         sortableTable, shrinkImage, newId, remember, keep, REF_BUCKET, SCOUT_BUCKET, refPhotoUrl } from './lib.js';
+// Page script for bonuses.html (kept out of the page: the CSP allows same-origin script files only).
+import { $, esc, api, fmtTime, errorText, showMessage, currentStaff, notOnList, navBar, wireSignOut,
+         sortableTable, shrinkImage, remember, keep } from '../lib.js';
 import { importHtml, wireImport, saveError, openEditor, CODE_RE, bonusFileName, photoExt, makeZip, saveBlob } from './setup.js';
-setupBanner();
 const app = $('#app');
 
 const TABS = [['review', 'Photos to review'], ['bonuses', 'Bonuses'], ['combos', 'Combos'], ['import', 'Import']];
@@ -24,12 +10,12 @@ if (!TABS.some(([k]) => k === tab)) tab = 'review';
 
 async function start() {
   let who;
-  try { who = await currentScorer(); } catch (e) { app.innerHTML = `<div class="msg error">${esc(errorText(e))}</div>`; return; }
-  if (!who.session) { renderLogin(app, start); return; }
+  try { who = await currentStaff(); } catch (e) { app.innerHTML = `<div class="msg error">${esc(errorText(e))}</div>`; return; }
   if (!who.isAdmin) {
-    app.innerHTML = `${navBar('bonuses.html', who)}<div class="msg error">${who.isScorer
+    app.innerHTML = navBar('bonuses.html', who);
+    notOnList(app, who.isScorer
       ? 'The Bonuses page is for rally admins only. You can review claims on the Review page.'
-      : `${esc(who.session.user.email)} is not on the scorer list.`}</div>`;
+      : `${who.email} is not on the scorer list.`);
     wireSignOut();
     return;
   }
@@ -124,40 +110,24 @@ let bonuses = [];
 let combos = [];       // [{ combo_code, name, points, members }]
 let pending = [];      // ref_candidates waiting
 let decided = [];      // latest decided ref_candidates
-let names = {};        // scouter email -> name
-const signed = {};     // scout-photos path -> signed link
 const tables = {};
-const comboCodes = () => new Set(combos.map((c) => c.combo_code));
-const needsPhoto = (b) => b.points >= 0 && !comboCodes().has(b.code);
+const needsPhoto = (b) => b.points >= 0 && !b.is_combo;
 
 async function loadAll() {
-  const [b, m, p, d, s] = await Promise.all([
-    sb.from('bonuses').select('*').order('sort_order', { nullsFirst: false }).order('code'),
-    sb.from('combo_members').select('*').order('combo_code').order('member_code'),
-    sb.from('ref_candidates').select('*').eq('status', 'pending').order('submitted_at'),
-    sb.from('ref_candidates').select('*').neq('status', 'pending').order('decided_at', { ascending: false }).limit(100),
-    sb.from('scouters').select('email,name'),
+  const [b, p, d] = await Promise.allSettled([
+    api('/api/staff/bonuses'),
+    api('/api/staff/admin/candidates'),
+    api('/api/staff/admin/candidates?view=decided'),
   ]);
-  showMessage($('#bonuses-msg'), b.error ? errorText(b.error) : '', 'error');
-  showMessage($('#combos-msg'), m.error ? errorText(m.error) : '', 'error');
-  const reviewErr = p.error || d.error || s.error;
-  if (reviewErr) showMessage($('#review-msg'), errorText(reviewErr), 'error');
-  bonuses = b.data || [];
-  const byCombo = {};
-  for (const x of m.data || []) (byCombo[x.combo_code] ||= []).push(x.member_code);
-  combos = Object.entries(byCombo).map(([code, members]) => {
-    const bonus = bonuses.find((x) => x.code === code) || {};
-    return { combo_code: code, name: bonus.name, points: bonus.points, members };
-  });
-  pending = p.data || [];
-  decided = d.data || [];
-  names = Object.fromEntries((s.data || []).map((x) => [x.email, x.name]));
-
-  const want = pending.map((c) => c.photo_path).filter((x) => !signed[x]);
-  if (want.length) {
-    const { data } = await sb.storage.from(SCOUT_BUCKET).createSignedUrls(want, 3600);
-    for (const x of data || []) if (x.signedUrl) signed[x.path] = x.signedUrl;
-  }
+  const err = (r) => (r.status === 'rejected' ? saveError(r.reason) : '');
+  showMessage($('#bonuses-msg'), err(b), 'error');
+  showMessage($('#combos-msg'), err(b), 'error');
+  const reviewErr = err(p) || err(d);
+  if (reviewErr) showMessage($('#review-msg'), reviewErr, 'error');
+  if (b.status === 'fulfilled') bonuses = b.value;
+  combos = bonuses.filter((x) => x.is_combo).map((x) => ({ combo_code: x.code, name: x.name, points: x.points, members: x.members }));
+  if (p.status === 'fulfilled') pending = p.value;
+  if (d.status === 'fulfilled') decided = d.value;
 
   const photoBonuses = bonuses.filter(needsPhoto);
   const done = photoBonuses.filter((x) => x.ref_photo_path).length;
@@ -170,7 +140,7 @@ async function loadAll() {
 }
 
 // ---- Photos to review ----
-const scouterName = (email) => (names[email] ? `${names[email]} (${email})` : email);
+const scouterName = (c) => (c.scouter_name ? `${c.scouter_name} (${c.scouter_email})` : c.scouter_email);
 
 function drawReview() {
   const byBonus = {};
@@ -178,8 +148,8 @@ function drawReview() {
   const groups = Object.entries(byBonus).sort(([a], [b]) => a.localeCompare(b));
   $('#review').innerHTML = groups.map(([code, list]) => {
     const b = bonuses.find((x) => x.code === code) || { code };
-    const current = b.ref_photo_path
-      ? `<a href="${esc(refPhotoUrl(b.ref_photo_path))}" target="_blank" rel="noopener"><img src="${esc(refPhotoUrl(b.ref_photo_path))}" alt="Current reference photo for ${esc(code)}"></a>`
+    const current = b.ref_photo_url
+      ? `<a href="${esc(b.ref_photo_url)}" target="_blank" rel="noopener"><img src="${esc(b.ref_photo_url)}" alt="Current reference photo for ${esc(code)}"></a>`
       : '<div class="nophoto">None yet</div>';
     return `<div class="review-group">
       <h3><span class="bonus-code">${esc(code)}</span> ${esc(b.name || '')}
@@ -188,11 +158,10 @@ function drawReview() {
       ${list.map((c) => `<div class="review-item" data-candidate="${esc(c.id)}">
         <div class="compare-photos">
           <figure><figcaption>Scouter photo</figcaption>
-            ${signed[c.photo_path] ? `<a href="${esc(signed[c.photo_path])}" target="_blank" rel="noopener"><img src="${esc(signed[c.photo_path])}" alt="Scouter photo for ${esc(code)}"></a>`
-              : '<div class="nophoto">Photo not found.</div>'}</figure>
+            <a href="${esc(c.photo_url)}" target="_blank" rel="noopener"><img src="${esc(c.photo_url)}" alt="Scouter photo for ${esc(code)}"></a></figure>
           <figure><figcaption>Current reference photo</figcaption>${current}</figure>
         </div>
-        <div>By ${esc(scouterName(c.submitted_by))} - sent ${esc(fmtTime(c.submitted_at))}${c.taken_at ? ` - photo file time ${esc(fmtTime(c.taken_at))}` : ''}</div>
+        <div>By ${esc(scouterName(c))} - sent ${esc(fmtTime(c.submitted_at))}${c.taken_at ? ` - photo file time ${esc(fmtTime(c.taken_at))}` : ''}</div>
         ${c.note ? `<div>Note: ${esc(c.note)}</div>` : ''}
         <div class="row">
           <button type="button" class="ok" data-approve="${esc(c.id)}">Approve</button>
@@ -210,24 +179,14 @@ async function approve(c, btn) {
   if (b?.ref_photo_path && !confirm(`Replace the current reference photo for ${c.bonus_code}?`)) return;
   const msg = app.querySelector(`[data-msg="${CSS.escape(c.id)}"]`);
   btn.disabled = true;
-  let copy = null;
   try {
-    // SQL cannot copy files, so the page copies the private photo into the public bucket first
-    showMessage(msg, 'Copying photo...');
-    const dl = await sb.storage.from(SCOUT_BUCKET).download(c.photo_path);
-    if (dl.error) throw dl.error;
-    const ext = (c.photo_path.split('.').pop() || 'jpg').toLowerCase();
-    copy = `${c.bonus_code}/${newId()}.${ext}`;
-    const up = await sb.storage.from(REF_BUCKET).upload(copy, dl.data, { contentType: dl.data.type || 'image/jpeg', upsert: false });
-    if (up.error) { copy = null; throw up.error; }
-    const { data, error } = await sb.rpc('admin_decide_ref', { p_candidate_id: c.id, p_approve: true, p_reason: null, p_ref_path: copy });
-    if (error) throw error;
-    if (data?.old_path) await sb.storage.from(REF_BUCKET).remove([data.old_path]);
+    // The server copies the scouter photo to the reference photos and updates the bonus in one step.
+    showMessage(msg, 'Saving...');
+    await api(`/api/staff/admin/candidates/${encodeURIComponent(c.id)}/decide`, { method: 'POST', body: { approve: true } });
     await loadAll();
     showMessage($('#review-msg'), `Approved the photo for ${c.bonus_code}.`, 'ok');
   } catch (e) {
-    if (copy) await sb.storage.from(REF_BUCKET).remove([copy]);
-    showMessage(msg, errorText(e), 'error');
+    showMessage(msg, saveError(e), 'error');
     btn.disabled = false;
   }
 }
@@ -237,8 +196,10 @@ async function reject(c, btn) {
   const msg = app.querySelector(`[data-msg="${CSS.escape(c.id)}"]`);
   if (!input.value.trim()) { input.focus(); showMessage(msg, 'Enter a reason to reject.', 'warn'); return; }
   btn.disabled = true;
-  const { error } = await sb.rpc('admin_decide_ref', { p_candidate_id: c.id, p_approve: false, p_reason: input.value.trim() });
-  if (error) { showMessage(msg, errorText(error), 'error'); btn.disabled = false; return; }
+  try {
+    await api(`/api/staff/admin/candidates/${encodeURIComponent(c.id)}/decide`, {
+      method: 'POST', body: { approve: false, reason: input.value.trim() } });
+  } catch (e) { showMessage(msg, saveError(e), 'error'); btn.disabled = false; return; }
   await loadAll();
   showMessage($('#review-msg'), `Rejected a photo for ${c.bonus_code}.`, 'ok');
 }
@@ -250,11 +211,11 @@ const STATUS_CLASS = { approved: 'approved', rejected: 'denied', closed: 'receiv
 function photoStatus(b) {
   if (!needsPhoto(b)) return { sort: 0, html: '<span class="muted">not needed</span>' };
   if (b.ref_photo_path) {
-    const url = esc(refPhotoUrl(b.ref_photo_path));
+    const url = esc(b.ref_photo_url);
     return { sort: 3, html: `<a href="${url}" target="_blank" rel="noopener"><img class="thumb" src="${url}" alt="Reference photo for ${esc(b.code)}"></a> Approved
       <button type="button" class="link" data-dl="${esc(b.code)}">Download</button>` };
   }
-  const n = pending.filter((c) => c.bonus_code === b.code).length;
+  const n = b.waiting;
   return n ? { sort: 2, html: `<span class="badge pending">${n} waiting</span>` } : { sort: 1, html: '<span class="badge denied">Needed</span>' };
 }
 
@@ -285,7 +246,7 @@ function makeTables() {
       cell: (c) => esc(fmtTime(c.decided_at)) },
     { key: 'status', label: 'Status', cell: (c) => `<span class="badge ${STATUS_CLASS[c.status] || ''}">${esc(STATUS[c.status] || c.status)}</span>` },
     { key: 'bonus_code', label: 'Bonus', cell: (c) => `<span class="bonus-code">${esc(c.bonus_code)}</span>` },
-    { key: 'submitted_by', label: 'Scouter', value: (c) => scouterName(c.submitted_by) },
+    { key: 'scouter_email', label: 'Scouter', value: (c) => scouterName(c) },
     { key: 'decided_by', label: 'Decided by' },
     { key: 'reason', label: 'Reason', cls: 'wrap' },
   ], { sort: { key: 'decided_at', dir: 'desc' }, store: 'bonuses_sort_decided', empty: 'No decisions yet.' });
@@ -309,28 +270,39 @@ async function onClick(ev) {
   if (d.delBonus) {
     const b = bonuses.find((x) => x.code === d.delBonus);
     if (!confirm(`Delete bonus ${b.code}?${combos.some((c) => c.members.includes(b.code) || c.combo_code === b.code) ? ' It is also removed from its combos.' : ''}`)) return;
-    const { error } = await sb.from('bonuses').delete().eq('code', b.code);
-    if (!error && b.ref_photo_path) await sb.storage.from(REF_BUCKET).remove([b.ref_photo_path]);
+    let error = null;
+    try { await api(`/api/staff/admin/bonuses/${encodeURIComponent(b.code)}`, { method: 'DELETE' }); } catch (e) { error = e; }
     await loadAll();
-    return showMessage($('#bonuses-msg'), error ? saveError(error, `Bonus ${b.code}`) : `Deleted bonus ${b.code}.`, error ? 'error' : 'ok');
+    return showMessage($('#bonuses-msg'), error ? saveError(error) : `Deleted bonus ${b.code}.`, error ? 'error' : 'ok');
   }
   if (d.delCombo) {
     if (!confirm(`Remove combo ${d.delCombo}? The bonus ${d.delCombo} itself stays.`)) return;
-    const { error } = await sb.rpc('admin_set_combo', { p_combo: d.delCombo, p_members: [] });
+    let error = null;
+    try { await api(`/api/staff/admin/combos/${encodeURIComponent(d.delCombo)}`, { method: 'PUT', body: { members: [] } }); } catch (e) { error = e; }
     await loadAll();
-    return showMessage($('#combos-msg'), error ? errorText(error) : `Removed combo ${d.delCombo}.`, error ? 'error' : 'ok');
+    return showMessage($('#combos-msg'), error ? saveError(error) : `Removed combo ${d.delCombo}.`, error ? 'error' : 'ok');
   }
 }
 
 // ---- Download reference photos, named by bonus code ----
 const fileName = (b) => `${bonusFileName(b.code)}.${photoExt(b.ref_photo_path)}`;
 
+// Reference photos are public links; fetch one as a file.
+async function fetchPhoto(b) {
+  const res = await fetch(b.ref_photo_url);
+  if (!res.ok) throw new Error(res.status === 404 ? 'Photo not found.' : `Something went wrong (${res.status}).`);
+  return res.blob();
+}
+
 async function downloadOne(b, btn) {
   btn.disabled = true;
-  const { data, error } = await sb.storage.from(REF_BUCKET).download(b.ref_photo_path);
-  btn.disabled = false;
-  if (error) { showMessage($('#bonuses-msg'), `Could not download the photo for ${b.code}: ${errorText(error)}`, 'error'); return; }
-  saveBlob(data, fileName(b));
+  try {
+    saveBlob(await fetchPhoto(b), fileName(b));
+  } catch (e) {
+    showMessage($('#bonuses-msg'), `Could not download the photo for ${b.code}: ${errorText(e)}`, 'error');
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 async function downloadZip() {
@@ -344,8 +316,8 @@ async function downloadZip() {
   try {
     for (const [i, b] of withPhoto.entries()) {
       showMessage(msg, `Downloading photo ${i + 1} of ${withPhoto.length}...`);
-      const { data, error } = await sb.storage.from(REF_BUCKET).download(b.ref_photo_path);
-      if (error) { failed.push(b.code); continue; }
+      let data;
+      try { data = await fetchPhoto(b); } catch (e) { failed.push(b.code); continue; }
       files.push({ name: fileName(b), data: new Uint8Array(await data.arrayBuffer()) });
     }
     // A list of what is not in the zip, so nothing is silently missing
@@ -369,7 +341,7 @@ async function downloadZip() {
 
 function editBonus(b) {
   const photo = b?.ref_photo_path
-    ? `<img class="photo-preview" src="${esc(refPhotoUrl(b.ref_photo_path))}" alt="Current reference photo">
+    ? `<img class="photo-preview" src="${esc(b.ref_photo_url)}" alt="Current reference photo">
        <label class="check"><input type="checkbox" id="f-photo-remove"> Remove the reference photo</label>`
     : '';
   openEditor(b ? `Bonus ${b.code}` : 'Add bonus', [
@@ -386,23 +358,19 @@ function editBonus(b) {
     if (v.sort_order && !/^-?\d+$/.test(v.sort_order)) return 'Order must be a whole number.';
     const row = { name: v.name || null, points: Number(v.points), description: v.description || null,
       sort_order: v.sort_order === '' ? null : Number(v.sort_order) };
-    const old = b?.ref_photo_path || null;
-    const file = $('#f-photo').files[0];
-    if (file) {
-      showMessage($('#edit-msg'), 'Uploading photo...');
-      const img = await shrinkImage(file);
-      const path = `${code}/${newId()}.${img.ext}`;
-      const { error } = await sb.storage.from(REF_BUCKET).upload(path, img.blob, { contentType: img.type });
-      if (error) return errorText(error);
-      row.ref_photo_path = path;
-    } else if ($('#f-photo-remove')?.checked) {
-      row.ref_photo_path = null;
-    }
-    const { error } = b ? await sb.from('bonuses').update(row).eq('code', code)
-      : await sb.from('bonuses').insert({ code, ...row });
-    if (error) return saveError(error, `Bonus ${code}`);
-    if (old && 'ref_photo_path' in row) await sb.storage.from(REF_BUCKET).remove([old]);   // replaced or removed
-    return '';
+    try {
+      await (b ? api(`/api/staff/admin/bonuses/${encodeURIComponent(code)}`, { method: 'PUT', body: row })
+        : api('/api/staff/admin/bonuses', { method: 'POST', body: { code, ...row } }));
+      const file = $('#f-photo').files[0];
+      if (file) {
+        showMessage($('#edit-msg'), 'Sending photo...');
+        const img = await shrinkImage(file);
+        await api(`/api/staff/admin/bonuses/${encodeURIComponent(code)}/photo`, { method: 'PUT', raw: img.blob });
+      } else if ($('#f-photo-remove')?.checked) {
+        await api(`/api/staff/admin/bonuses/${encodeURIComponent(code)}/photo`, { method: 'DELETE' });
+      }
+      return '';
+    } catch (e) { return saveError(e); }
   }, `<label class="stack"><span>Reference photo${b?.ref_photo_path ? ' (choose a file to replace it)' : ' (optional)'}</span>
       <input type="file" id="f-photo" accept="image/*"></label>${photo}`, loadAll);
 }
@@ -416,12 +384,11 @@ function editCombo(c) {
       attrs: 'autocapitalize="characters"', help: 'Bonus codes separated by commas or spaces, e.g. ABCD, WXYZ.' },
   ], async (v) => {
     const members = v.members.toUpperCase().split(/[\s,;]+/).filter(Boolean);
-    const { error } = await sb.rpc('admin_set_combo', { p_combo: v.combo.toUpperCase(), p_members: members });
-    return error ? errorText(error) : '';
+    try {
+      await api(`/api/staff/admin/combos/${encodeURIComponent(v.combo.toUpperCase())}`, { method: 'PUT', body: { members } });
+      return '';
+    } catch (e) { return saveError(e); }
   }, `<datalist id="bonus-codes">${options.map((o) => `<option value="${esc(o)}">`).join('')}</datalist>`, loadAll);
 }
 
 start();
-</script>
-</body>
-</html>

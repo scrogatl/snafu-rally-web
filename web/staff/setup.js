@@ -1,5 +1,6 @@
 // Shared by the admin pages (admin.html, bonuses.html): CSV import, the edit dialog, error wording.
-import { sb, $, esc, errorText, showMessage, fmtTime } from './lib.js';
+import { $, esc, api, errorText, showMessage, SIGNED_OUT } from '../lib.js';
+export { ago } from '../lib.js';
 
 // Column headers accepted for each import (lower case). The first name is what the
 // current Google Sheets use, so a tab exported with File > Download > CSV works as is.
@@ -79,8 +80,9 @@ async function validate(kind, rows) {
       r.name = r.name || null; r.description = r.description || null;
     });
   } else {
-    const { data } = await sb.from('bonuses').select('code');
-    const known = new Set((data || []).map((b) => b.code));
+    let data = [];
+    try { data = await api('/api/staff/bonuses'); } catch (e) { errs.push(errorText(e)); }
+    const known = new Set(data.map((b) => b.code));
     rows.forEach((r, i) => {
       r.combo_code = (r.combo_code || '').toUpperCase(); r.member_code = (r.member_code || '').toUpperCase();
       if (!known.has(r.combo_code)) errs.push(`Row ${i + 2}: combo ${r.combo_code} is not an imported bonus`);
@@ -123,19 +125,16 @@ async function doImport(root, kind, btn, onImported) {
   const box = $(`#p-${kind}`, root);
   if (!rows) return;
   btn.disabled = true;
-  let error;
-  if (kind === 'riders') {
-    ({ error } = await sb.from('riders').upsert(rows, { onConflict: 'rider_number' }));
-  } else if (kind === 'bonuses') {
-    ({ error } = await sb.from('bonuses').upsert(rows, { onConflict: 'code' }));
-  } else {
-    ({ error } = await sb.from('combo_members').delete().neq('combo_code', ''));
-    if (!error) ({ error } = await sb.from('combo_members').insert(rows));
-  }
-  box.innerHTML = error ? `<div class="msg error">${esc(errorText(error))}</div>`
+  // The server checks every row again and imports all of them or none.
+  let error = null;
+  try {
+    await api(`/api/staff/admin/import/${kind}`, { method: 'POST', body: { rows } });
+  } catch (e) { error = e; }
+  box.innerHTML = error ? `<div class="msg error">${esc(saveError(error)).replace(/\n/g, '<br>')}</div>`
     : `<div class="msg ok">Imported ${rows.length} ${kind}.</div>`;
+  if (error) { btn.disabled = false; return; }
   parsed[kind] = null;
-  if (!error) onImported?.();
+  onImported?.();
 }
 
 export function wireImport(root, onImported) {
@@ -143,11 +142,9 @@ export function wireImport(root, onImported) {
   root.querySelectorAll('[data-import]').forEach((b) => b.addEventListener('click', () => doImport(root, b.dataset.import, b, onImported)));
 }
 
-// Postgres errors in words an organizer can act on
-export function saveError(err, what) {
-  if (err?.code === '23505') return `${what} is already used.`;
-  if (err?.code === '23503') return `${what} has claims, so it cannot be deleted. Delete its claims first (Delete -> All claims).`;
-  return errorText(err);
+// The server already words its refusals for an organizer; an expired sign-in gets the usual line.
+export function saveError(err) {
+  return err?.signedOut ? SIGNED_OUT : errorText(err);
 }
 
 // Edit dialog (<dialog id="edit">), one form at a time.
@@ -182,16 +179,6 @@ export function openEditor(title, fields, onSave, extra = '', onSaved = null) {
     await onSaved?.();
   });
   dlg.showModal();
-}
-
-// "5 min ago" style time (same wording as the activity page); empty -> never
-export function ago(v) {
-  if (!v) return 'never';
-  const min = Math.round((Date.now() - new Date(v).getTime()) / 60000);
-  if (min < 1) return 'just now';
-  if (min < 60) return `${min} min ago`;
-  if (min < 360) return `${Math.floor(min / 60)} h ${min % 60} min ago`;
-  return fmtTime(v);
 }
 
 // ---- Downloading reference photos ----

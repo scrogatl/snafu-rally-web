@@ -1,31 +1,17 @@
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Rally Admin</title>
-  <link rel="stylesheet" href="styles.css">
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
-</head>
-<body>
-<main id="app" class="wide"><p class="muted">Loading...</p></main>
-<dialog id="edit" class="editor"></dialog>
-
-<script type="module">
-import { sb, $, esc, errorText, showMessage, setupBanner, currentScorer, renderLogin, navBar, wireSignOut,
-         sortableTable } from './lib.js';
+// Page script for admin.html (kept out of the page: the CSP allows same-origin script files only).
+import { $, esc, api, errorText, showMessage, currentStaff, notOnList, navBar, wireSignOut,
+         sortableTable } from '../lib.js';
 import { importHtml, wireImport, saveError, openEditor, ago } from './setup.js';
-setupBanner();
 const app = $('#app');
 
 async function start() {
   let who;
-  try { who = await currentScorer(); } catch (e) { app.innerHTML = `<div class="msg error">${esc(errorText(e))}</div>`; return; }
-  if (!who.session) { renderLogin(app, start); return; }
+  try { who = await currentStaff(); } catch (e) { app.innerHTML = `<div class="msg error">${esc(errorText(e))}</div>`; return; }
   if (!who.isAdmin) {
-    app.innerHTML = `${navBar('admin.html', who)}<div class="msg error">${who.isScorer
+    app.innerHTML = navBar('admin.html', who);
+    notOnList(app, who.isScorer
       ? 'The admin page is for rally admins only. You can review claims on the Review page.'
-      : `${esc(who.session.user.email)} is not on the scorer list.`}</div>`;
+      : `${who.email} is not on the scorer list.`);
     wireSignOut();
     return;
   }
@@ -63,14 +49,14 @@ async function start() {
 
     <div class="card"><h2>Scouters</h2>
       <p class="muted">Scouters visit the bonus locations before the rally and send reference photos for you to approve
-        on the Bonuses page. They sign in with an emailed link on the phone they will use, and see only the Scout page.</p>
+        on the Bonuses page. They sign in with a one-time code sent to their email on the phone they will use, and see only the Scout page.</p>
       <div class="row"><button type="button" data-add="scouter">Add scouter</button></div>
       <div id="scouters-msg" class="msg" hidden></div>
       <div id="scouters"></div>
     </div>
 
     <div class="card"><h2>Delete</h2>
-      <p class="muted">For testing, or to start a new event. This cannot be undone. Photos stay in storage.</p>
+      <p class="muted">For testing, or to start a new event. This cannot be undone. Photo files stay in storage.</p>
       <div class="row">
         <select id="del-what" class="grow">
           ${Object.entries(DELETES).map(([k, d]) => `<option value="${k}">${esc(d.label)}</option>`).join('')}
@@ -96,26 +82,31 @@ async function start() {
 }
 
 async function loadSettings() {
-  const { data, error } = await sb.from('settings').select('*').eq('id', 1).single();
-  if (error) { showMessage($('#s-msg'), errorText(error), 'error'); return; }
+  let data;
+  try { data = await api('/api/staff/settings'); } catch (e) { showMessage($('#s-msg'), saveError(e), 'error'); return; }
   $('#s-name').value = data.event_name; $('#s-max').value = data.max_attempts; $('#s-open').checked = data.claims_open;
   $('#s-score').checked = data.rider_sees_score !== false; $('#s-status').checked = data.rider_sees_status !== false;
 }
 
 async function saveSettings(ev) {
   ev.preventDefault();
-  const { error } = await sb.from('settings').update({
-    event_name: $('#s-name').value.trim(), max_attempts: Number($('#s-max').value), claims_open: $('#s-open').checked,
-    rider_sees_score: $('#s-score').checked, rider_sees_status: $('#s-status').checked,
-  }).eq('id', 1);
-  showMessage($('#s-msg'), error ? errorText(error) : 'Saved.', error ? 'error' : 'ok');
+  try {
+    await api('/api/staff/settings', {
+      method: 'PUT',
+      body: {
+        event_name: $('#s-name').value.trim(), max_attempts: Number($('#s-max').value), claims_open: $('#s-open').checked,
+        rider_sees_score: $('#s-score').checked, rider_sees_status: $('#s-status').checked,
+      },
+    });
+    showMessage($('#s-msg'), 'Saved.', 'ok');
+  } catch (e) { showMessage($('#s-msg'), saveError(e), 'error'); }
 }
 
 // ---- Riders and scouters: lists ----
 let riders = [];
 let scouters = [];
 const tables = {};
-const linkFor = (t) => new URL(`rider.html?t=${t}`, location.href).href;
+const linkFor = (t) => new URL(`/rider.html?t=${t}`, location.origin).href;
 
 function makeTables() {
   const btn = (attrs, label, cls = 'link') => `<button type="button" class="${cls}" ${attrs}>${label}</button>`;
@@ -132,8 +123,8 @@ function makeTables() {
   tables.scouters = sortableTable($('#scouters'), [
     { key: 'email', label: 'Email' },
     { key: 'name', label: 'Name' },
-    { key: 'last_sign_in_at', label: 'Last sign-in', desc: true, value: (s) => (s.last_sign_in_at ? new Date(s.last_sign_in_at).getTime() : null),
-      cell: (s) => esc(ago(s.last_sign_in_at)) },
+    { key: 'last_seen_at', label: 'Last seen', desc: true, value: (s) => (s.last_seen_at ? new Date(s.last_seen_at).getTime() : null),
+      cell: (s) => esc(ago(s.last_seen_at)) },
     { key: 'sent', label: 'Photos sent', num: true, desc: true, value: (s) => Number(s.sent) },
     { key: 'approved', label: 'Approved', num: true, desc: true, value: (s) => Number(s.approved) },
     { key: 'actions', label: '', nosort: true, cell: (s) => `<div class="row-actions">
@@ -142,15 +133,12 @@ function makeTables() {
 }
 
 async function loadAll() {
-  const [r, s] = await Promise.all([
-    sb.from('riders').select('id,rider_number,name,email,token').order('rider_number'),
-    sb.rpc('admin_scouter_list'),
-  ]);
+  const [r, s] = await Promise.allSettled([api('/api/staff/admin/riders'), api('/api/staff/admin/scouters')]);
   for (const [res, el] of [[r, '#riders-msg'], [s, '#scouters-msg']]) {
-    showMessage($(el), res.error ? errorText(res.error) : '', 'error');
+    showMessage($(el), res.status === 'rejected' ? saveError(res.reason) : '', 'error');
   }
-  riders = r.data || [];
-  scouters = s.data || [];
+  if (r.status === 'fulfilled') riders = r.value;
+  if (s.status === 'fulfilled') scouters = s.value;
   tables.riders.set(riders);
   tables.scouters.set(scouters);
 }
@@ -175,23 +163,26 @@ async function onListClick(ev) {
   if (d.newlink) {
     if (!confirm(`Make a new link for rider ${d.newlink}? Their old link stops working.`)) return;
     t.disabled = true;
-    const { error } = await sb.rpc('scorer_new_token', { p_rider_number: Number(d.newlink) });
-    if (error) { showMessage($('#riders-msg'), errorText(error), 'error'); t.disabled = false; return; }
+    try {
+      await api(`/api/staff/admin/riders/${encodeURIComponent(d.newlink)}/new-link`, { method: 'POST', body: {} });
+    } catch (e) { showMessage($('#riders-msg'), saveError(e), 'error'); t.disabled = false; return; }
     await loadAll();
     return showMessage($('#riders-msg'), `Rider ${d.newlink} has a new link.`, 'ok');
   }
   if (d.delRider) {
     const r = riders.find((x) => String(x.id) === d.delRider);
     if (!confirm(`Delete rider ${r.rider_number} ${r.name} and all of their claims?`)) return;
-    const { error } = await sb.from('riders').delete().eq('id', r.id);
+    let error = null;
+    try { await api(`/api/staff/admin/riders/${r.id}`, { method: 'DELETE' }); } catch (e) { error = e; }
     await loadAll();
-    return showMessage($('#riders-msg'), error ? errorText(error) : `Deleted rider ${r.rider_number}.`, error ? 'error' : 'ok');
+    return showMessage($('#riders-msg'), error ? saveError(error) : `Deleted rider ${r.rider_number}.`, error ? 'error' : 'ok');
   }
   if (d.delScouter) {
     if (!confirm(`Remove scouter ${d.delScouter}? Their photos stay.`)) return;
-    const { error } = await sb.from('scouters').delete().eq('email', d.delScouter);
+    let error = null;
+    try { await api(`/api/staff/admin/scouters/${encodeURIComponent(d.delScouter)}`, { method: 'DELETE' }); } catch (e) { error = e; }
     await loadAll();
-    return showMessage($('#scouters-msg'), error ? errorText(error) : `Removed scouter ${d.delScouter}.`, error ? 'error' : 'ok');
+    return showMessage($('#scouters-msg'), error ? saveError(error) : `Removed scouter ${d.delScouter}.`, error ? 'error' : 'ok');
   }
 }
 
@@ -204,23 +195,28 @@ function editRider(r) {
     const row = { rider_number: Number(v.number), name: v.name, email: v.email ? v.email.toLowerCase() : null };
     if (!Number.isInteger(row.rider_number) || row.rider_number <= 0) return 'Rider number must be a whole number above 0.';
     if (!row.name) return 'Enter a name.';
-    const { error } = r ? await sb.from('riders').update(row).eq('id', r.id) : await sb.from('riders').insert(row);
-    return error ? saveError(error, `Rider number ${row.rider_number}`) : '';
+    try {
+      await (r ? api(`/api/staff/admin/riders/${r.id}`, { method: 'PUT', body: row })
+        : api('/api/staff/admin/riders', { method: 'POST', body: row }));
+      return '';
+    } catch (e) { return saveError(e); }
   }, '', loadAll);
 }
 
 function editScouter(s) {
   openEditor(s ? `Scouter ${s.email}` : 'Add scouter', [
     { id: 'email', label: 'Email', type: 'email', value: s?.email ?? '', required: true, readonly: !!s,
-      help: s ? 'The email cannot be changed. Remove the scouter and add them again instead.' : 'They sign in with a link sent to this address.' },
+      help: s ? 'The email cannot be changed. Remove the scouter and add them again instead.' : 'They sign in with a one-time code sent to this address.' },
     { id: 'name', label: 'Name', value: s?.name ?? '', required: true },
   ], async (v) => {
     const row = { email: v.email.toLowerCase(), name: v.name };
     if (!row.email.includes('@')) return 'Enter an email address.';
     if (!row.name) return 'Enter a name.';
-    const { error } = s ? await sb.from('scouters').update({ name: row.name }).eq('email', s.email)
-      : await sb.from('scouters').insert(row);
-    return error ? saveError(error, row.email) : '';
+    try {
+      await (s ? api(`/api/staff/admin/scouters/${encodeURIComponent(s.email)}`, { method: 'PUT', body: { name: row.name } })
+        : api('/api/staff/admin/scouters', { method: 'POST', body: row }));
+      return '';
+    } catch (e) { return saveError(e); }
   }, '', loadAll);
 }
 
@@ -244,16 +240,15 @@ function showDeleteHelp() {
 async function deleteAll() {
   const what = $('#del-what').value;
   const confirmText = $('#del-confirm').value.trim();
-  const { data, error } = what === 'claims'
-    ? await sb.rpc('scorer_delete_all_claims', { p_confirm: confirmText })
-    : await sb.rpc('admin_delete_all', { p_what: what, p_confirm: confirmText });
+  let data = 0;
+  let error = null;
+  try {
+    data = (await api('/api/staff/admin/delete-all', { method: 'POST', body: { what, confirm: confirmText } })).deleted;
+  } catch (e) { error = e; }
   const [one, many] = { claims: ['claim', 'claims'], riders: ['rider', 'riders'], bonuses: ['bonus', 'bonuses'],
     combos: ['combo entry', 'combo entries'] }[what];
-  showMessage($('#del-msg'), error ? errorText(error) : `Deleted ${data} ${data === 1 ? one : many}.`, error ? 'error' : 'ok');
+  showMessage($('#del-msg'), error ? saveError(error) : `Deleted ${data} ${data === 1 ? one : many}.`, error ? 'error' : 'ok');
   if (!error) { $('#del-confirm').value = ''; await loadAll(); }
 }
 
 start();
-</script>
-</body>
-</html>

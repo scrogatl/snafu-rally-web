@@ -1,98 +1,24 @@
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Scouting</title>
-  <link rel="stylesheet" href="styles.css">
-</head>
-<body>
-<main id="app"><p class="muted">Loading...</p></main>
-
-<template id="page">
-  <header>
-    <h1 id="event-name">Scouting</h1>
-    <p class="muted" id="scout-line"></p>
-    <p id="progress"></p>
-  </header>
-  <div id="page-msg" class="msg" hidden></div>
-
-  <!-- Bonus list -->
-  <section id="list-view" hidden>
-    <div class="card">
-      <div class="tabs" id="tabs" role="tablist">
-        <button type="button" data-tab="needed" role="tab">Needed <span class="count" id="n-needed"></span></button>
-        <button type="button" data-tab="done" role="tab">Done <span class="count" id="n-done"></span></button>
-        <button type="button" data-tab="board" role="tab">Leader board</button>
-      </div>
-      <div id="bonus-pane">
-        <input type="search" id="search" placeholder="Search bonus code or name" autocomplete="off">
-        <ul class="list" id="bonus-list"></ul>
-      </div>
-      <div id="board-pane" hidden>
-        <p class="muted">One point for each of your photos an admin approved as a reference photo.
-          This is the scouter board, not the rider leader board.</p>
-        <div id="board-msg" class="msg" hidden></div>
-        <div class="table-wrap"><table class="data big-board"><thead><tr><th class="num">Place</th><th>Scouter</th>
-          <th class="num">Approved</th><th class="num">Sent</th></tr></thead><tbody id="board"></tbody></table></div>
-      </div>
-    </div>
-  </section>
-
-  <!-- One bonus -->
-  <section id="bonus-view" hidden>
-    <button type="button" class="link" id="back">&larr; All bonuses</button>
-    <div class="card stack">
-      <div>
-        <h2><span class="bonus-code" id="b-code"></span> <span id="b-name"></span></h2>
-        <p class="muted" id="b-meta"></p>
-        <p id="b-desc"></p>
-      </div>
-      <img id="b-ref" class="photo-preview" alt="Approved reference photo" hidden>
-      <div id="b-history" class="stack" hidden>
-        <h3>Your photos</h3>
-        <ul class="list" id="b-history-list"></ul>
-      </div>
-      <div id="b-blocked" class="msg warn" hidden></div>
-      <form id="photo-form" class="stack">
-        <label class="stack">
-          <span><strong>Photo</strong> (required)</span>
-          <input type="file" id="photo" accept="image/*">
-        </label>
-        <img id="preview" class="photo-preview" alt="Selected photo" hidden>
-        <label class="stack">
-          <span>Note for the admin (optional)</span>
-          <textarea id="note" maxlength="500" placeholder="Where you stood, what to look for"></textarea>
-        </label>
-        <button type="submit" class="big" id="send-btn">Send photo</button>
-      </form>
-      <div id="form-msg" class="msg" hidden></div>
-    </div>
-  </section>
-</template>
-
-<script type="module">
-import { sb, $, esc, fmtTime, errorText, showMessage, setupBanner, shrinkImage, newId, currentScorer, renderLogin,
-         navBar, wireSignOut, remember, keep, refPhotoUrl, SCOUT_BUCKET } from './lib.js';
-setupBanner();
+// Page script for scout.html (kept out of the page: the CSP allows same-origin script files only).
+import { $, esc, api, fmtTime, errorText, isNetworkError, showMessage, shrinkImage, newId, currentStaff,
+         notOnList, navBar, wireSignOut, remember, keep, SIGNED_OUT } from '../lib.js';
 const app = $('#app');
 
 let session = null;
 let current = null;      // code of the bonus being viewed
-let draft = null;        // { clientId, file, uploadedPath } kept across retries
+let draft = null;        // { clientId, file, shrunk, photoPath } kept across retries
+let stopped = false;     // the sign-in expired: no more auto-refresh
 let tab = remember('scout_tab', 'needed');
 if (!['needed', 'done', 'board'].includes(tab)) tab = 'needed';
-const photoUrls = {};    // own photo path -> signed link (1 hour), for this visit
 
 const STATUS = { pending: 'Waiting for review', approved: 'Approved', rejected: 'Rejected', closed: 'Not needed' };
 const STATUS_CLASS = { pending: 'pending', approved: 'approved', rejected: 'denied', closed: 'received' };
 
 async function start() {
   let who;
-  try { who = await currentScorer(); } catch (e) { app.innerHTML = `<div class="msg error">${esc(errorText(e))}</div>`; return; }
-  if (!who.session) { renderLogin(app, start, 'Scouter sign in'); return; }
+  try { who = await currentStaff(); } catch (e) { app.innerHTML = `<div class="msg error">${esc(errorText(e))}</div>`; return; }
   if (!who.isScouter) {
-    app.innerHTML = `${navBar('scout.html', who)}<div class="msg error">${esc(who.session.user.email)} is not on the scouter list. Ask a rally admin to add it.</div>`;
+    app.innerHTML = navBar('scout.html', who);
+    notOnList(app, `${who.email} is not on the scouter list. Ask a rally admin to add it.`);
     wireSignOut();
     return;
   }
@@ -102,13 +28,18 @@ async function start() {
   await load();
   // Other scouters' photos get approved while this page is open: check every 30 s (not while a photo
   // is chosen but not sent, so a half-filled form is never disturbed) and when the scouter comes back
-  setInterval(() => { if (document.visibilityState === 'visible' && !draft) load(); }, 30000);
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') load(); });
+  setInterval(() => { if (!stopped && document.visibilityState === 'visible' && !draft) load(); }, 30000);
+  document.addEventListener('visibilitychange', () => { if (!stopped && document.visibilityState === 'visible') load(); });
 }
 
 async function load() {
-  const { data, error } = await sb.rpc('scout_session');
-  if (error) { showMessage($('#page-msg'), errorText(error), 'error'); return; }
+  let data;
+  try { data = await api('/api/staff/scout/session'); } catch (e) {
+    if (e.signedOut) stopped = true;
+    showMessage($('#page-msg'), e.signedOut ? SIGNED_OUT : session && isNetworkError(e) ? 'No signal - the list may be out of date.' : errorText(e),
+      session && isNetworkError(e) ? 'warn' : 'error');
+    return;
+  }
   session = data;
   document.title = `${data.event_name} - scouting`;
   $('#event-name').textContent = data.event_name;
@@ -123,10 +54,13 @@ async function load() {
 
 // Scouter leader board: approved reference photos per scouter
 async function loadBoard() {
-  const { data, error } = await sb.rpc('scout_leaderboard');
-  if (error) { showMessage($('#board-msg'), errorText(error), 'error'); return; }
+  let data;
+  try { data = (await api('/api/staff/scout/leaderboard')).rows; } catch (e) {
+    showMessage($('#board-msg'), e.signedOut ? SIGNED_OUT : errorText(e), 'error');
+    return;
+  }
   showMessage($('#board-msg'), '');
-  $('#board').innerHTML = (data || []).map((r) => `<tr class="${r.name === session?.me?.name ? 'attention' : ''}">
+  $('#board').innerHTML = data.map((r) => `<tr class="${r.name === session?.me?.name ? 'attention' : ''}">
     <td class="num">${esc(r.finish)}</td><td>${esc(r.name)}</td>
     <td class="num"><strong>${esc(r.approved)}</strong></td><td class="num">${esc(r.sent)}</td></tr>`).join('')
     || '<tr><td colspan="4" class="muted">No scouters yet.</td></tr>';
@@ -171,25 +105,11 @@ function renderList() {
 
 function renderHistory(b) {
   $('#b-history').hidden = !b.mine.length;
-  $('#b-history-list').innerHTML = b.mine.map((m) => {
-    const url = photoUrls[m.photo_path];
-    return `<li class="history-item">
+  $('#b-history-list').innerHTML = b.mine.map((m) => `<li class="history-item">
       <div><span class="badge ${STATUS_CLASS[m.status] || ''}">${esc(STATUS[m.status] || m.status)}</span>
         <span class="muted">sent ${esc(fmtTime(m.submitted_at))}</span>
         ${m.reason && (m.status === 'rejected' || m.status === 'closed') ? `<br>Reason: ${esc(m.reason)}` : ''}</div>
-      ${url ? `<img class="photo-preview" src="${esc(url)}" alt="Your photo for ${esc(b.code)}">`
-        : url === null ? '<span class="muted">Photo not found.</span>' : ''}</li>`;
-  }).join('');
-  // Load signed links for photos not seen yet this visit
-  const want = b.mine.map((m) => m.photo_path).filter((p) => !(p in photoUrls));
-  if (want.length) {
-    for (const p of want) photoUrls[p] = undefined;
-    sb.storage.from(SCOUT_BUCKET).createSignedUrls(want, 3600).then(({ data }) => {
-      for (const p of want) photoUrls[p] = (data || []).find((x) => x.path === p && x.signedUrl)?.signedUrl || null;
-      const now = session.bonuses.find((x) => x.code === current);
-      if (now?.code === b.code) renderHistory(now);
-    });
-  }
+      ${m.photo_url ? `<img class="photo-preview" src="${esc(m.photo_url)}" alt="Your photo for ${esc(b.code)}" loading="lazy">` : ''}</li>`).join('');
 }
 
 function openBonus(code, keepDraft = false) {
@@ -208,7 +128,7 @@ function openBonus(code, keepDraft = false) {
   $('#b-desc').textContent = b.description || '';
   const ref = $('#b-ref');
   ref.hidden = !b.done;
-  if (b.done) ref.src = refPhotoUrl(b.ref_photo); else ref.removeAttribute('src');
+  if (b.done) ref.src = b.ref_photo; else ref.removeAttribute('src');
   renderHistory(b);
 
   let blocked = '';
@@ -244,7 +164,7 @@ function wire() {
   $('#back').addEventListener('click', backToList);
   $('#photo').addEventListener('change', () => {
     const f = $('#photo').files[0];
-    draft = f ? { clientId: newId(), file: f, uploadedPath: null } : null;
+    draft = f ? { clientId: newId(), file: f, shrunk: null, photoPath: null } : null;
     const img = $('#preview');
     if (f) { img.src = URL.createObjectURL(f); img.hidden = false; } else { img.hidden = true; }
   });
@@ -261,22 +181,24 @@ async function send(ev) {
   btn.disabled = true;
   try {
     // 1. Upload (once - a retry skips this if it already went up)
-    if (!draft.uploadedPath) {
-      showMessage(msg, 'Preparing photo...');
-      const img = await shrinkImage(draft.file);
-      const path = `${code}/${draft.clientId}.${img.ext}`;
-      showMessage(msg, 'Uploading photo...');
-      const { error } = await sb.storage.from(SCOUT_BUCKET).upload(path, img.blob, { contentType: img.type, upsert: false });
-      if (error && !/already exists|Duplicate/i.test(error.message)) throw error;
-      draft.uploadedPath = path;
+    if (!draft.photoPath) {
+      if (!draft.shrunk) {
+        showMessage(msg, 'Preparing photo...');
+        draft.shrunk = await shrinkImage(draft.file);
+      }
+      showMessage(msg, 'Sending photo...');
+      const up = await api(`/api/staff/scout/photo/${code}/${draft.clientId}.${draft.shrunk.ext}`, { method: 'PUT', raw: draft.shrunk.blob });
+      draft.photoPath = up.path;
     }
     // 2. Record it (the client id makes a repeated tap safe)
-    showMessage(msg, 'Sending...');
-    const { error } = await sb.rpc('scout_submit', {
-      p_client_id: draft.clientId, p_bonus_code: code, p_photo_path: draft.uploadedPath, p_note: $('#note').value,
-      p_taken_at: draft.file?.lastModified ? new Date(draft.file.lastModified).toISOString() : null,
+    showMessage(msg, 'Saving...');
+    await api('/api/staff/scout/submit', {
+      method: 'POST',
+      body: {
+        client_id: draft.clientId, bonus_code: code, photo_path: draft.photoPath, note: $('#note').value,
+        taken_at: draft.file?.lastModified ? new Date(draft.file.lastModified).toISOString() : null,
+      },
     });
-    if (error) throw error;
     backToList();
     await load();
     showMessage($('#page-msg'), `Sent: ${code}. An admin will review it.`, 'ok');
@@ -288,7 +210,9 @@ async function send(ev) {
       await load();
       showMessage($('#page-msg'), e.message, 'warn');
     } else {
-      showMessage(msg, errorText(e), 'error');
+      showMessage(msg, e.signedOut ? SIGNED_OUT
+        : isNetworkError(e) ? 'No signal or the server could not be reached. Your photo is kept - tap Send again when you have coverage.'
+        : errorText(e), 'error');
     }
   } finally {
     btn.disabled = false;
@@ -296,6 +220,3 @@ async function send(ev) {
 }
 
 start();
-</script>
-</body>
-</html>

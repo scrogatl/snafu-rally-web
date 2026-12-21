@@ -9,11 +9,12 @@ the code when behavior changes. Setup steps for people: `README.md`.
 
 **Status on this branch:** the spec now describes a rebuild on Cloudflare (Workers + D1 + R2 +
 Access), built in steps. Done: step 1 (project files, `migrations/0001_initial.sql`, Worker core:
-route table, auth, errors, write guard, `check-config.mjs`) and step 2 (every route in SPEC 5.3, with
-Worker tests per module; details the spec left open are in SPEC 5.9). Next: step 3 pages, step 4
-`security.test.ts`, step 5 browser tests. The pages in `web/` are still the old Supabase build until step 3;
-build to `SPEC.md`, not to the old code. The old tests no longer run from `npm test`. Remove `supabase/`, `netlify.toml`, `scripts/write-config.mjs`,
-`web/config.js`, `web/serve.json` and the old tests once the new build replaces them.
+route table, auth, errors, write guard, `check-config.mjs`), step 2 (every route in SPEC 5.3, with
+Worker tests per module; details the spec left open are in SPEC 5.9) and step 3 (pages in `web/` on
+the new API; each page's script is a same-origin `<page>.js` file because the CSP allows no inline
+scripts; `tests/seed.sql` holds local test data). Next: step 4 `security.test.ts`, step 5 browser
+tests. The old tests no longer run from `npm test`. Remove `supabase/`, `netlify.toml`,
+`scripts/write-config.mjs` and the old tests once the new build replaces them.
 
 ## Event profile (drives design choices)
 - About 40 riders, 10-hour rally, aimed at beginners. Keep the rider side dead simple.
@@ -24,7 +25,7 @@ build to `SPEC.md`, not to the old code. The old tests no longer run from `npm t
 
 ## Architecture
 - One Cloudflare Worker (`worker/`, TypeScript) serves the static pages in `web/` and the API.
-  `wrangler.jsonc` runs the Worker first for `/api/*`, `/photos/*` and `/staff/*`.
+  `wrangler.jsonc` runs the Worker first for `/` (serves `index.html`), `/api/*`, `/photos/*` and `/staff/*`.
 - D1 (SQLite) holds rules, scoring and audit; schema in `migrations/` (never edit an applied one).
   R2 bucket `snafu-rally-photos` holds all photos, private; the Worker decides who reads what.
 - **One way in:** `worker/routes.ts` is the whole API. Every route declares a role (`public`, `rider`,

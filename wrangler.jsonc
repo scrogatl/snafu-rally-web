@@ -15,7 +15,7 @@
     "binding": "ASSETS",
     // Serve rider.html as is; never redirect away the ?t= token.
     "html_handling": "none",
-    "run_worker_first": ["/api/*", "/photos/*", "/staff/*"]
+    "run_worker_first": ["/", "/api/*", "/photos/*", "/staff/*"]
   },
   "d1_databases": [
     {

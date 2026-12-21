@@ -12,12 +12,24 @@
   <div class="card stack">
     <p><strong>Riders:</strong> use the personal link the rally staff sent you.</p>
     <a href="leaderboard.html">Leader board</a>
-    <a href="scorer.html">Scorer review</a>
-    <a href="activity.html">Activity</a>
-    <a href="admin.html">Admin</a>
-    <a href="bonuses.html">Bonuses (admins)</a>
-    <a href="scout.html">Scouting (reference photos)</a>
+    <a href="staff/scorer.html">Scorer review</a>
+    <a href="staff/activity.html">Activity</a>
+    <a href="staff/admin.html">Admin</a>
+    <a href="staff/bonuses.html">Bonuses (admins)</a>
+    <a href="staff/scout.html">Scouting (reference photos)</a>
+  </div>
+
+  <!-- Local development only: stands in for Cloudflare Access (SPEC 7.5). -->
+  <div class="card dev-box stack" id="dev" hidden>
+    <h2>Dev sign-in</h2>
+    <p class="muted">Only on localhost. Signs you in as any email for the staff pages.</p>
+    <form id="dev-form" class="row">
+      <input type="email" id="dev-email" class="grow" placeholder="you@example.com" autocomplete="email">
+      <button type="submit">Sign in</button>
+    </form>
+    <div id="dev-msg" class="msg" hidden></div>
   </div>
 </main>
+<script type="module" src="index.js"></script>
 </body>
 </html>

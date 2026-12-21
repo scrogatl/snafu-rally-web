@@ -1,35 +1,12 @@
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Rally Activity</title>
-  <link rel="stylesheet" href="styles.css">
-</head>
-<body>
-<main id="app" class="wide">
-  <p class="muted">Loading...</p>
-</main>
-
-<script type="module">
-import { sb, $, esc, fmtTime, errorText, showMessage, setupBanner, currentScorer, renderLogin,
-         navBar, wireSignOut, sortableTable, remember, keep } from './lib.js';
-setupBanner();
+// Page script for activity.html (kept out of the page: the CSP allows same-origin script files only).
+import { $, esc, api, ago, fmtTime, errorText, showMessage, currentStaff, notOnList, SIGNED_OUT,
+         navBar, wireSignOut, sortableTable, remember, keep } from '../lib.js';
 
 const app = $('#app');
 let tab = remember('activity_tab', 'feed');
 let feed, riders, scorers;   // sortable tables
 let feedRows = [];
-
-// "5 min ago" for recent times, clock time for older ones
-function ago(v) {
-  if (!v) return 'never';
-  const mins = Math.round((Date.now() - new Date(v).getTime()) / 60000);
-  if (mins < 1) return 'just now';
-  if (mins < 60) return `${mins} min ago`;
-  if (mins < 6 * 60) return `${Math.floor(mins / 60)} h ${mins % 60} min ago`;
-  return fmtTime(v);
-}
+let stopped = false;  // the sign-in expired: no more auto-refresh
 const timeValue = (k) => (r) => (r[k] ? new Date(r[k]).getTime() : null);
 const timeCell = (k) => (r) => `<span title="${esc(fmtTime(r[k]))}">${esc(ago(r[k]))}</span>`;
 const who = (actor) => (/^rider \d+$/.test(actor) ? `Rider ${actor.slice(6)}` : actor);
@@ -37,14 +14,14 @@ const actionBadge = { submitted: 'pending', approved: 'approved', denied: 'denie
 
 async function start() {
   let me;
-  try { me = await currentScorer(); } catch (e) { app.innerHTML = `<div class="msg error">${esc(errorText(e))}</div>`; return; }
-  if (!me.session) { renderLogin(app, start); return; }
+  try { me = await currentStaff(); } catch (e) { app.innerHTML = `<div class="msg error">${esc(errorText(e))}</div>`; return; }
   if (!me.isScorer) {
-    app.innerHTML = `${navBar('activity.html', me)}<div class="msg error">${esc(me.session.user.email)} is not on the scorer list.
-      Ask the organizer to add it.</div>`;
+    app.innerHTML = navBar('activity.html', me);
+    notOnList(app, `${me.email} is not on the scorer list. Ask the organizer to add it.`);
     wireSignOut();
     return;
   }
+  app.classList.add('wide');
   app.innerHTML = `${navBar('activity.html', me)}
     <h1>Activity</h1>
     <div class="row"><p class="muted grow" id="updated"></p>
@@ -58,11 +35,11 @@ async function start() {
     <div class="tabs">
       <button type="button" data-tab="feed">Claim activity</button>
       <button type="button" data-tab="riders">Riders</button>
-      <button type="button" data-tab="scorers">Scorers</button>
+      <button type="button" data-tab="staff">Staff</button>
     </div>
     <div id="msg" class="msg" hidden></div>
     <section data-panel="feed">
-      <input type="search" id="feed-filter" placeholder="Filter by rider number, bonus code or scorer">
+      <input type="search" id="feed-filter" placeholder="Filter by rider number, bonus code or who">
       <p class="muted">Newest 300 events: rider submissions and scorer decisions.</p>
       <div id="feed"></div>
     </section>
@@ -70,8 +47,8 @@ async function start() {
       <p class="muted">Highlighted riders have never opened their link. "Last seen" updates when a rider opens or refreshes their page.</p>
       <div id="riders"></div>
     </section>
-    <section data-panel="scorers">
-      <p class="muted">Last sign-in comes from Supabase Auth. Scorers stay signed in on a device, so this is the last time they used an email link.</p>
+    <section data-panel="staff">
+      <p class="muted">"Last seen" is the last time a scorer or admin used the staff pages.</p>
       <div id="scorers"></div>
     </section>`;
   wireSignOut();
@@ -104,8 +81,8 @@ async function start() {
   scorers = sortableTable($('#scorers'), [
     { key: 'email', label: 'Email' },
     { key: 'is_admin', label: 'Role', value: (r) => (r.is_admin ? 'admin' : 'scorer') },
-    { key: 'last_sign_in_at', label: 'Last sign-in', desc: true, value: timeValue('last_sign_in_at'), cell: timeCell('last_sign_in_at') },
-  ], { sort: { key: 'email', dir: 'asc' }, store: 'activity_sort_scorers', empty: 'No scorers.' });
+    { key: 'last_seen_at', label: 'Last seen', desc: true, value: timeValue('last_seen_at'), cell: timeCell('last_seen_at') },
+  ], { sort: { key: 'email', dir: 'asc' }, store: 'activity_sort_staff', empty: 'No scorers.' });
 
   app.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => {
     tab = b.dataset.tab; keep('activity_tab', tab); showTab();
@@ -114,11 +91,11 @@ async function start() {
   $('#feed-filter').addEventListener('input', drawFeed);
   showTab();
   await load();
-  setInterval(() => { if (!document.hidden) load(); }, 30000);
+  setInterval(() => { if (!stopped && !document.hidden) load(); }, 30000);
 }
 
 function showTab() {
-  if (!['feed', 'riders', 'scorers'].includes(tab)) tab = 'feed';
+  if (!['feed', 'riders', 'staff'].includes(tab)) tab = 'feed';
   app.querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   app.querySelectorAll('[data-panel]').forEach((p) => { p.hidden = p.dataset.panel !== tab; });
 }
@@ -130,30 +107,25 @@ function drawFeed() {
 }
 
 async function load() {
-  const [ev, rd, sc] = await Promise.all([
-    sb.from('claim_activity').select('*').order('at', { ascending: false }).limit(300),
-    sb.from('rider_activity').select('*'),
-    sb.rpc('scorer_list'),
-  ]);
-  const err = ev.error || rd.error || sc.error;
-  if (err) { showMessage($('#msg'), errorText(err), 'error'); return; }
+  let d;
+  try { d = await api('/api/staff/activity'); } catch (e) {
+    if (e.signedOut) stopped = true;
+    showMessage($('#msg'), e.signedOut ? SIGNED_OUT : errorText(e), 'error');
+    return;
+  }
   showMessage($('#msg'), '');
 
-  feedRows = ev.data;
+  feedRows = d.feed;
   drawFeed();
-  riders.set(rd.data);
-  scorers.set(sc.data);
+  riders.set(d.riders);
+  scorers.set(d.staff);
 
-  const r = rd.data;
-  $('#t-seen').textContent = `${r.filter((x) => x.last_seen_at).length} / ${r.length}`;
-  $('#t-claimed').textContent = `${r.filter((x) => Number(x.claims) > 0).length} / ${r.length}`;
-  $('#t-pending').textContent = r.reduce((n, x) => n + Number(x.pending), 0);
-  const last = r.map((x) => x.last_claim_at).filter(Boolean).sort().pop();
-  $('#t-last').textContent = last ? ago(last) : '-';
-  $('#updated').textContent = `Updated ${fmtTime(new Date())} - refreshes every 30 seconds`;
+  const t = d.tiles;
+  $('#t-seen').textContent = `${t.seen} / ${t.riders}`;
+  $('#t-claimed').textContent = `${t.sent} / ${t.riders}`;
+  $('#t-pending').textContent = t.pending;
+  $('#t-last').textContent = t.last_rider_claim_at ? ago(t.last_rider_claim_at) : '-';
+  $('#updated').textContent = `Updated ${fmtTime(d.updated_at)} - refreshes every 30 seconds`;
 }
 
 start();
-</script>
-</body>
-</html>

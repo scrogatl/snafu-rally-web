@@ -94,6 +94,10 @@ export default {
       if (url.pathname === '/staff' || url.pathname.startsWith('/staff/')) {
         return await staffPage(req, env, url);
       }
+      // html_handling is "none" (so rider links are never redirected), so the bare address needs this.
+      if (url.pathname === '/') {
+        return await env.ASSETS.fetch(new Request(new URL('/index.html', url), req));
+      }
       return await env.ASSETS.fetch(req);
     } catch (err) {
       return errorReply(err);

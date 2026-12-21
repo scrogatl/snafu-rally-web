@@ -1,21 +1,6 @@
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Scorer Review</title>
-  <link rel="stylesheet" href="styles.css">
-</head>
-<body>
-<main id="app">
-  <p class="muted">Loading...</p>
-</main>
-<dialog id="claim-dlg" class="compare" aria-label="Claim"></dialog>
-
-<script type="module">
-import { sb, $, esc, fmtTime, errorText, showMessage, setupBanner, currentScorer, renderLogin,
-         navBar, wireSignOut, shrinkImage, newId, BUCKET, sortableTable, remember, keep, refPhotoUrl } from './lib.js';
-setupBanner();
+// Page script for scorer.html (kept out of the page: the CSP allows same-origin script files only).
+import { $, esc, api, fmtTime, errorText, showMessage, currentStaff, notOnList, SIGNED_OUT,
+         navBar, wireSignOut, shrinkImage, newId, sortableTable, remember, keep } from '../lib.js';
 
 const app = $('#app');
 let tab = 'pending';
@@ -26,14 +11,20 @@ let tables = {};   // sortable tables for the Table view, one per tab
 let shown = {};    // claims on screen by id (with photo links), for the claim dialog
 let riders = [];   // for the rider summary picker
 let summaryRider = remember('summary_rider', '');
+let stopped = false;  // set when the sign-in has expired: no more auto-refresh
+
+// Shows an error; an expired sign-in also stops auto-refresh (same on every staff page).
+function fail(e, el = $('#msg')) {
+  if (e.signedOut) { stopped = true; showMessage(el, SIGNED_OUT, 'error'); return; }
+  showMessage(el, errorText(e), 'error');
+}
 
 async function start() {
   let who;
-  try { who = await currentScorer(); } catch (e) { app.innerHTML = `<div class="msg error">${esc(errorText(e))}</div>`; return; }
-  if (!who.session) { renderLogin(app, start); return; }
+  try { who = await currentStaff(); } catch (e) { app.innerHTML = `<div class="msg error">${esc(errorText(e))}</div>`; return; }
   if (!who.isScorer) {
-    app.innerHTML = `${navBar('scorer.html', who)}<div class="msg error">${esc(who.session.user.email)} is not on the scorer list.
-      Ask the organizer to add it.</div>`;
+    app.innerHTML = navBar('scorer.html', who);
+    notOnList(app, `${who.email} is not on the scorer list. Ask the organizer to add it.`);
     wireSignOut();
     return;
   }
@@ -63,11 +54,12 @@ async function start() {
   }));
   $('#refresh').addEventListener('click', render);
   $('#filter').addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(render, 300); });
-  const { data } = await sb.from('bonuses').select('code,name,points').order('code');
-  bonuses = data || [];
+  try {
+    bonuses = (await api('/api/staff/bonuses')).slice().sort((a, b) => a.code.localeCompare(b.code));
+  } catch (e) { fail(e); }
   render();
   // Auto-refresh the queue, but never while a scorer is typing a deny reason (a redraw would wipe it)
-  setInterval(() => { if (!document.hidden && tab === 'pending' && !typingReason()) render(); }, 20000);
+  setInterval(() => { if (!stopped && !document.hidden && tab === 'pending' && !typingReason()) render(); }, 20000);
 }
 
 const typingReason = () => $('#claim-dlg').open || [...document.querySelectorAll('[data-reason]')]
@@ -110,25 +102,13 @@ function makeTables() {
   ], { sort: { key: 'decided_at', dir: 'desc' }, store: 'review_sort_decided', empty: 'No decisions yet.' });
 }
 
-function applyFilter(q) {
-  const f = $('#filter').value.trim().toUpperCase();
-  if (!f) return q;
-  if (/^\d+$/.test(f)) return q.eq('rider_number', Number(f));
-  return q.ilike('bonus_code', `${f}%`);
-}
 
-async function signedUrls(rows) {
-  const paths = rows.map((r) => r.photo_path).filter(Boolean);
-  if (!paths.length) return {};
-  const { data } = await sb.storage.from(BUCKET).createSignedUrls(paths, 3600);
-  return Object.fromEntries((data || []).map((d) => [d.path, d.signedUrl]));
-}
+let renderSeq = 0;   // a newer render wins: a slow reply for an old tab must not draw over the new one
 
 async function render() {
+  const seq = ++renderSeq;
   app.querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   app.querySelectorAll('[data-view]').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
-  const { count } = await sb.from('claims').select('id', { count: 'exact', head: true }).eq('status', 'pending');
-  $('#pending-count').textContent = count != null ? `(${count})` : '';
   const own = tab === 'add' || tab === 'summary';   // tabs with their own controls
   $('#filter').parentElement.hidden = own;
   const tableMode = view === 'table' && !own;
@@ -141,27 +121,33 @@ async function render() {
   if (tab === 'add') { showViews(); return renderAdd(); }
   if (tab === 'summary') { showViews(); return renderSummary(); }
 
-  let q = sb.from('claims_detail').select('*');
-  q = tab === 'pending'
-    ? q.eq('status', 'pending').order('submitted_at', { ascending: true })
-    : q.neq('status', 'pending').order('decided_at', { ascending: false }).limit(100);
-  const { data, error } = await applyFilter(q);
-  if (error) { showMessage($('#msg'), errorText(error), 'error'); return; }
+  const f = $('#filter').value.trim();
+  let data;
+  try {
+    // The pending count is for all claims, whatever the filter.
+    const [rows, pend] = await Promise.all([
+      api(`/api/staff/claims?view=${tab}&filter=${encodeURIComponent(f)}`),
+      tab === 'pending' && !f ? null : api('/api/staff/claims?view=pending'),
+    ]);
+    data = rows;
+    $('#pending-count').textContent = `(${(pend || rows).length})`;
+  } catch (e) { if (seq === renderSeq) fail(e); return; }
+  if (seq !== renderSeq) return;
   showMessage($('#msg'), '');
-  const urls = await signedUrls(data);
-  shown = Object.fromEntries(data.map((c) => [c.id, { ...c, url: urls[c.photo_path], refUrl: refPhotoUrl(c.bonus_ref_photo) }]));
+  const withUrl = (c) => ({ ...c, url: c.photo_url, refUrl: c.ref_photo_url });
+  shown = Object.fromEntries(data.map((c) => [c.id, withUrl(c)]));
   if (tableMode) {
     // Only one view holds the action inputs at a time, so data-reason lookups stay unique
     $('#body').innerHTML = tab === 'decided' && data.length === 100
       ? '<p class="muted">Showing the latest 100 decisions. Use the filter to find older ones.</p>' : '';
     tables[tab === 'pending' ? 'decided' : 'pending'].set([]);
-    tables[tab].set(data.map((c) => ({ ...c, url: urls[c.photo_path] })));
+    tables[tab].set(data.map(withUrl));
     showViews();
     return;
   }
   tables.pending.set([]); tables.decided.set([]);
   showViews();
-  $('#body').innerHTML = data.length ? data.map((c) => claimCard(c, urls[c.photo_path])).join('')
+  $('#body').innerHTML = data.length ? data.map((c) => claimCard(c, c.photo_url)).join('')
     : `<p class="muted">${tab === 'pending' ? 'Nothing waiting. Nice.' : 'No decisions yet.'}</p>`;
 }
 
@@ -247,8 +233,16 @@ document.addEventListener('click', async (ev) => {
   };
   if (status === 'denied' && !reason) { reasonEl.focus(); say('Enter a reason to deny.', 'warn'); return; }
   b.disabled = true;
-  const { error } = await sb.rpc('scorer_decide', { p_claim_id: b.dataset.id, p_status: status, p_reason: reason || null });
-  if (error) { say(errorText(error), 'error'); b.disabled = false; return; }
+  try {
+    await api(`/api/staff/claims/${encodeURIComponent(b.dataset.id)}/decide`, { method: 'POST', body: { status, reason: reason || null } });
+  } catch (e) {
+    say(e.signedOut ? SIGNED_OUT : errorText(e), 'error');
+    if (e.signedOut) { stopped = true; return; }
+    b.disabled = false;
+    // Decided by someone else a moment ago: show the claim as it is now (the message stays).
+    if (!inDialog) { const keepMsg = $('#msg').textContent; await render(); showMessage($('#msg'), keepMsg, 'error'); }
+    return;
+  }
   if (inDialog) dlg.close();
   render();
 });
@@ -278,19 +272,20 @@ function renderAdd() {
       let path = null;
       const f = $('#a-photo').files[0];
       if (f) {
+        showMessage(m, 'Sending photo...');
         const img = await shrinkImage(f);
-        path = `scorer/${newId()}.${img.ext}`;
-        const { error } = await sb.storage.from(BUCKET).upload(path, img.blob, { contentType: img.type });
-        if (error) throw error;
+        path = (await api(`/api/staff/photo/${newId()}.${img.ext}`, { method: 'PUT', raw: img.blob })).path;
       }
-      const { error } = await sb.rpc('scorer_add_claim', {
-        p_rider_number: Number($('#a-rider').value), p_bonus_code: $('#a-bonus').value,
-        p_status: $('#a-status').value, p_note: $('#a-note').value || null, p_photo_path: path,
+      await api('/api/staff/claims', {
+        method: 'POST',
+        body: {
+          rider_number: Number($('#a-rider').value), bonus_code: $('#a-bonus').value,
+          status: $('#a-status').value, note: $('#a-note').value || null, photo_path: path,
+        },
       });
-      if (error) throw error;
       showMessage(m, `Added ${$('#a-bonus').value} for rider ${$('#a-rider').value}.`, 'ok');
       ev.target.reset();
-    } catch (e) { showMessage(m, errorText(e), 'error'); }
+    } catch (e) { fail(e, m); }
   });
 }
 
@@ -300,9 +295,8 @@ const STATUS_WORD = { approved: 'Approved', denied: 'Denied', pending: 'Pending'
 
 async function renderSummary() {
   if (!riders.length) {
-    const { data, error } = await sb.from('riders').select('id,rider_number,name').order('rider_number');
-    if (error) { showMessage($('#msg'), errorText(error), 'error'); return; }
-    riders = data || [];
+    try { riders = await api('/api/staff/riders'); } catch (e) { fail(e); return; }
+    if (tab !== 'summary') return;
   }
   const keepPick = $('#sum-rider');
   if (!keepPick) {
@@ -321,32 +315,25 @@ async function renderSummary() {
   $('#sum-print').disabled = !r;
   if (!r) { $('#sum-sheet').innerHTML = '<p class="muted">Pick a rider to see their claims and score.</p>'; return; }
 
-  const [claims, score, combos, settings] = await Promise.all([
-    sb.from('claims_detail').select('*').eq('rider_id', r.id).order('submitted_at', { ascending: true }),
-    sb.from('rider_scores').select('*').eq('rider_id', r.id).maybeSingle(),
-    sb.from('approved_effective').select('bonus_code').eq('rider_id', r.id).eq('via_combo', true),
-    sb.from('settings').select('event_name').eq('id', 1).maybeSingle(),
-  ]);
-  const err = claims.error || score.error || combos.error;
-  if (err) { showMessage($('#msg'), errorText(err), 'error'); return; }
+  let sum;
+  try { sum = await api(`/api/staff/summary/${encodeURIComponent(r.rider_number)}`); } catch (e) { fail(e); return; }
   showMessage($('#msg'), '');
-  if (String(r.rider_number) !== String(summaryRider)) return;   // picked another rider meanwhile
+  if (tab !== 'summary' || String(r.rider_number) !== String(summaryRider)) return;   // moved on meanwhile
 
-  const byCode = Object.fromEntries(bonuses.map((b) => [b.code, b]));
-  const rows = claims.data.map((c, i) => ({
+  const rows = sum.claims.map((c, i) => ({
     n: i + 1, when: fmtTime(c.submitted_at), code: c.bonus_code, name: c.bonus_name, points: c.points,
     status: c.status, word: STATUS_WORD[c.status] || c.status, reason: c.status === 'denied' ? c.reason : '',
   }));
   // Combos that count because every part is approved have no claim of their own: list them last
-  for (const k of (combos.data || []).map((x) => x.bonus_code).sort()) {
-    rows.push({ n: rows.length + 1, when: '', code: k, name: byCode[k]?.name, points: byCode[k]?.points,
+  for (const k of sum.combos) {
+    rows.push({ n: rows.length + 1, when: '', code: k.code, name: k.name, points: k.points,
       status: 'approved', word: 'Counted (all parts approved)', reason: '' });
   }
-  const sc = score.data || { score: 0, base_points: 0, worst_penalty: null };
+  const sc = sum.score || { score: 0, base_points: 0, worst_penalty: null };
   const pending = rows.filter((x) => x.status === 'pending').length;
   $('#sum-sheet').innerHTML = `<div class="card summary-sheet">
       <div class="row"><div class="grow">
-          <h2>${esc(settings.data?.event_name || 'Rally')} - rider summary</h2>
+          <h2>${esc(sum.event_name || 'Rally')} - rider summary</h2>
           <p>Rider <strong>${esc(r.rider_number)}</strong> - ${esc(r.name)}</p>
           <p class="muted">Printed ${esc(fmtTime(new Date().toISOString()))}</p></div>
         <div class="summary-score"><div class="score-total">${esc(Number(sc.score).toLocaleString())}</div>
@@ -363,12 +350,9 @@ async function renderSummary() {
         </tr>`).join('') || '<tr><td colspan="6" class="muted">No claims yet.</td></tr>'}</tbody>
       </table></div>
       <p class="summary-total">Approved points ${esc(Number(sc.base_points).toLocaleString())}${sc.worst_penalty
-        ? ` with a ${esc(sc.worst_penalty)}% penalty` : ''} = <strong>${esc(Number(sc.score).toLocaleString())}</strong></p>
+        ? ` with a ${esc(-sc.worst_penalty)}% penalty` : ''} = <strong>${esc(Number(sc.score).toLocaleString())}</strong></p>
       <p class="signature">Rider signature ______________________ &nbsp; Scorer ______________________</p>
     </div>`;
 }
 
 start();
-</script>
-</body>
-</html>

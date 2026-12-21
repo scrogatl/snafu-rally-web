@@ -273,8 +273,9 @@ Views hold no access rules (SQLite has none). Who may read what is decided by th
 
 ### 5.1 Request handling (`index.ts`)
 
-- `wrangler.jsonc` sends `/api/*`, `/photos/*` and `/staff/*` to the Worker first; everything else is
-  a static file from `web/` (7.1).
+- `wrangler.jsonc` sends `/`, `/api/*`, `/photos/*` and `/staff/*` to the Worker first; everything else is
+  a static file from `web/` (7.1). `/` serves `index.html` (with `html_handling: "none"` the asset
+  server would answer 404).
 - `/staff/*` (pages): the Worker checks the Access token (5.2) and then serves the file from the
   `ASSETS` binding. No token -> 401 page `Sign in required. Open this page again to sign in.`
 - `/api/*`: look the route up in the route table (5.3). No match -> 404 `{ "error": "Not found." }`.
@@ -597,7 +598,9 @@ Small rules and messages the sections above leave open. Same status rules as 5.1
 
 ### 6.1 Shared conventions
 - Every page: `<meta name="viewport" content="width=device-width, initial-scale=1">`, `styles.css`,
-  one `<script type="module">` importing from `lib.js` (`../lib.js` under `staff/`). Same-origin only:
+  one `<script type="module" src="<page>.js">`: the page script sits next to the page (`rider.js`,
+  `staff/scorer.js`, ...) because the CSP allows no inline scripts. It imports from `lib.js`
+  (`../lib.js` under `staff/`). Same-origin only:
   the pages call `/api/...` on their own host, so no config file exists.
 - Escape all data inserted as HTML with `esc()`. No inline `on...=` handlers.
 - Mobile-first; touch targets at least 46px.
@@ -872,7 +875,7 @@ page, dimmed), `.review-group` / `.review-item` (bonuses page review queue).
     "directory": "web",
     "binding": "ASSETS",
     "html_handling": "none",            // serve rider.html as is; never redirect away the ?t= token
-    "run_worker_first": ["/api/*", "/photos/*", "/staff/*"]
+    "run_worker_first": ["/", "/api/*", "/photos/*", "/staff/*"]
   },
   "d1_databases": [{ "binding": "DB", "database_name": "snafu-rally",
                      "database_id": "REPLACE-WITH-DATABASE-ID", "migrations_dir": "migrations" }],
