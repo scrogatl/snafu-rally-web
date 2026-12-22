@@ -5,4 +5,3 @@ backups/
 test-results/
 .dev.vars
 .DS_Store
-supabase/
