@@ -80,8 +80,7 @@ async function start() {
   wireSignOut();
   makeTables();
   showTab();
-  await loadAll();
-
+  // Handlers go on before the first load: a tap while the lists load must not be lost.
   $('#tabs').addEventListener('click', (ev) => {
     const t = ev.target.closest('[data-tab]');
     if (!t) return;
@@ -93,6 +92,7 @@ async function start() {
   $('#dl-zip').addEventListener('click', downloadZip);
   wireImport($('#import'), loadAll);
   app.addEventListener('click', onClick);
+  await loadAll();
   // New scouter photos arrive while the page is open. Skip while a reason is being typed.
   setInterval(() => {
     if (document.visibilityState !== 'visible' || tab !== 'review') return;

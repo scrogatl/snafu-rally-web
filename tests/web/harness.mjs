@@ -114,6 +114,18 @@ export async function newPage({ as = null, offline = false } = {}) {
 
 export const riderUrl = (token = TOKEN1) => `/rider.html?t=${token}`;
 
+// Node's fetch reuses kept-alive connections. After a quiet spell between tests, wrangler dev may
+// already have closed the one it picks; Node retries that only for GET. The request never reached
+// the server, so sending it once more on a fresh connection is safe for any method.
+async function fetchRetry(url, init) {
+  try {
+    return await fetch(url, init);
+  } catch (e) {
+    if (e?.cause?.code !== 'UND_ERR_SOCKET') throw e;
+    return fetch(url, init);
+  }
+}
+
 // A call from Node (no browser), for setting up data. Writes get X-Rally; staff calls the dev header.
 export async function api(path, { as, token, body, method, raw, type } = {}) {
   const m = method || (body !== undefined || raw ? 'POST' : 'GET');
@@ -124,7 +136,7 @@ export async function api(path, { as, token, body, method, raw, type } = {}) {
   let payload;
   if (raw) { payload = raw; headers['Content-Type'] = type || 'image/png'; }
   else if (body !== undefined) { payload = JSON.stringify(body); headers['Content-Type'] = 'application/json'; }
-  const res = await fetch(`${BASE}${path}`, { method: m, headers, body: payload });
+  const res = await fetchRetry(`${BASE}${path}`, { method: m, headers, body: payload });
   const data = (res.headers.get('content-type') || '').includes('json') ? await res.json() : await res.arrayBuffer();
   if (!res.ok) throw new Error(`${m} ${path}: ${res.status} ${JSON.stringify(data)}`);
   return data;

@@ -85,9 +85,7 @@ async function start() {
     </div>`;
   wireSignOut();
   makeTables();
-  await loadSettings();
-  await loadAll();
-
+  // Handlers go on before the first load: a tap while the page loads must not be lost.
   $('#settings').addEventListener('submit', saveSettings);
   wireImport($('#import'), loadAll);
   $('#dl-links').addEventListener('click', downloadLinks);
@@ -95,17 +93,23 @@ async function start() {
   $('#del-what').addEventListener('change', showDeleteHelp);
   $('#del-btn').addEventListener('click', deleteAll);
   showDeleteHelp();
+  await loadSettings();
+  await loadAll();
 }
+
+let settingsLoaded = false;   // never save the empty form over the real settings
 
 async function loadSettings() {
   let data;
   try { data = await api('/api/staff/settings'); } catch (e) { showMessage($('#s-msg'), saveError(e), 'error'); return; }
   $('#s-name').value = data.event_name; $('#s-max').value = data.max_attempts; $('#s-open').checked = data.claims_open;
   $('#s-score').checked = data.rider_sees_score !== false; $('#s-status').checked = data.rider_sees_status !== false;
+  settingsLoaded = true;
 }
 
 async function saveSettings(ev) {
   ev.preventDefault();
+  if (!settingsLoaded) return;
   try {
     await api('/api/staff/settings', {
       method: 'PUT',
