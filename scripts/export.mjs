@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 const stamp = new Date().toISOString().slice(0, 16).replace('T', '-').replace(':', '');
 const out = `backups/snafu-rally-${stamp}.sql`;
 mkdirSync('backups', { recursive: true });
-const r = spawnSync('npx', ['wrangler', 'd1', 'export', 'snafu-rally', '--remote', '-c', 'wrangler.deploy.jsonc', '--output', out], { stdio: 'inherit' });
+const r = spawnSync('npx', ['wrangler', 'd1', 'export', 'snafu-rally', '--remote', '-c', 'wrangler.deploy.jsonc', '--env=', '--output', out], { stdio: 'inherit' });
 if (r.status !== 0) {
   console.error('The export did not finish. Is wrangler signed in (npx wrangler login)?');
   process.exit(r.status || 1);

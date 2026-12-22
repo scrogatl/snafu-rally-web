@@ -58,6 +58,9 @@ export function checkConfig(config) {
   if ('ACCESS_JWKS' in vars) problems.push('vars.ACCESS_JWKS is for tests only and must not be set');
   if (config.workers_dev !== false) problems.push('workers_dev must be false (that address is not behind Access)');
   if (config.preview_urls !== false) problems.push('preview_urls must be false (they share the production data)');
+  if (config.observability?.redact_query_string === false) {
+    problems.push('observability.redact_query_string must not be false (a mistyped rider link would log its token)');
+  }
 
   const prodBuckets = new Set((config.r2_buckets || []).map((b) => b.bucket_name));
   const devBuckets = config.env?.dev?.r2_buckets || [];

@@ -11,7 +11,8 @@
    "observability": {
     "enabled": true,
     "head_sampling_rate": 1,
-    "redact_query_string": false,
+    // Query strings stay out of the logs: a mistyped rider link (/rider?t=<token>) reaches the Worker.
+    "redact_query_string": true,
     "logs": {
       "enabled": true,
       "head_sampling_rate": 1,

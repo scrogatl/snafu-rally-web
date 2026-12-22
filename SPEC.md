@@ -70,7 +70,7 @@ Pin exact versions in `package-lock.json`. No supabase-js, no Netlify, no CDN sc
   "test:files": "node --test tests/files.test.mjs",
   "test:web": "node --test --test-concurrency=1 tests/web/*.test.mjs",
   "check": "node --env-file-if-exists=deploy.env scripts/deploy-config.mjs && node scripts/check-config.mjs wrangler.deploy.jsonc",
-  "deploy": "npm run check && wrangler d1 migrations apply snafu-rally --remote -c wrangler.deploy.jsonc && node scripts/deploy.mjs",
+  "deploy": "npm run check && wrangler d1 migrations apply snafu-rally --remote -c wrangler.deploy.jsonc --env= && node scripts/deploy.mjs",
   "export": "npm run check && node scripts/export.mjs"
 }
 ```
@@ -1010,9 +1010,10 @@ R2 free storage (10 GB) holds many rallies of 1600 px photos; reading photos cos
 `RALLY_ACCESS_AUD` (64 hex characters). A missing or odd-looking value stops it with a message naming
 the variable. Locally the values are in `deploy.env`; on Workers Builds they are build variables.
 `deploy.env` and `wrangler.deploy.jsonc` are in `.gitignore`. Every remote Wrangler command uses
-`-c wrangler.deploy.jsonc`.
+`-c wrangler.deploy.jsonc`; the deploy, migration and export commands also pass `--env=`, which names
+the top level (production) since the file also has `env.dev`.
 
-The last step, `scripts/deploy.mjs`, runs `wrangler deploy -c wrangler.deploy.jsonc` with the git
+The last step, `scripts/deploy.mjs`, runs `wrangler deploy -c wrangler.deploy.jsonc --env=` with the git
 commit as the version's `--tag` (short id, `-dirty` added when tracked files have uncommitted changes)
 and `--message` (`<branch> <short id> <subject>`, plus ` (plus uncommitted changes)` when dirty; at
 most 100 characters), so the dashboard's Deployments tab shows which commit is live. On Workers Builds
@@ -1022,7 +1023,8 @@ the branch comes from `WORKERS_CI_BRANCH`. Outside a git checkout it deploys wit
 message naming the field when:
 any top-level value still contains `REPLACE-WITH`; there is no route, or the route pattern contains
 `example.com`; the top-level `vars` has `ALLOW_DEV_LOGIN` or `ACCESS_JWKS` at all; `workers_dev` or
-`preview_urls` is not `false`; `env.dev` uses the production bucket name. Usage
+`preview_urls` is not `false`; `observability.redact_query_string` is `false` (a mistyped rider link
+would log its token); `env.dev` uses the production bucket name. Usage
 `node scripts/check-config.mjs [path]` (default `wrangler.jsonc`, which fails on purpose: it keeps the
 placeholders), so tests can check other files. Prints
 `Config looks ready to deploy.` otherwise.
