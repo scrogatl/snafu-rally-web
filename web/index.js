@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Page script for index.html (kept out of the page: the CSP allows same-origin script files only).
 import { $, api, errorText, showMessage, isLocalDev, currentStaff } from './lib.js';
 

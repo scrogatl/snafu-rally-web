@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Refuses to deploy a config that is not ready (SPEC 7.4). No dependencies.
 // Usage: node scripts/check-config.mjs [path/to/wrangler.jsonc]
 import { readFileSync } from 'node:fs';

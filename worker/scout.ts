@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Scouters and reference photo candidates (SPEC 12.1).
 import type { Ctx } from './context';
 import { readJson } from './context';

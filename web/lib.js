@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Shared helpers for every page (SPEC 6.2). Pages call /api/... on their own host only.
 
 export const $ = (sel, root = document) => root.querySelector(sel);

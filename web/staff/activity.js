@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Page script for activity.html (kept out of the page: the CSP allows same-origin script files only).
 import { $, esc, api, ago, fmtTime, errorText, showMessage, currentStaff, notOnList, SIGNED_OUT,
          navBar, wireSignOut, sortableTable, remember, keep } from '../lib.js';

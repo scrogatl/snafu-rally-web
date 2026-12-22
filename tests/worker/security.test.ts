@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Security tests (SPEC 8.1): the route table against SPEC 5.3, every route as every kind of caller,
 // the write guard, rider privacy, scorer limits, photos, errors and headers.
 //

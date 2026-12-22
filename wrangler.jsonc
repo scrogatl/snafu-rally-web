@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Cloudflare Worker config. Top level = production; env.dev = local (npm run dev) and tests.
 // None of these values are secrets. scripts/check-config.mjs refuses to deploy while any
 // REPLACE-WITH placeholder is left or dev sign-in is switched on at the top level.

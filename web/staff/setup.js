@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Shared by the admin pages (admin.html, bonuses.html): CSV import, the edit dialog, error wording.
 import { $, esc, api, errorText, showMessage, SIGNED_OUT } from '../lib.js';
 export { ago } from '../lib.js';

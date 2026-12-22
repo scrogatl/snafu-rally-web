@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: GPL-3.0-or-later
 -- SNAFU rally scoring: the whole database (SPEC sections 4 and 12.1).
 -- D1 / SQLite. Never edit this file once it has been applied; later changes go in 0002_... files.
 --

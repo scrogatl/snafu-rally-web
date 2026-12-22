@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Scouters and reference photo candidates (SPEC 12.1, 12.6).
 import { env } from 'cloudflare:test';
 import { beforeEach, describe, expect, it } from 'vitest';

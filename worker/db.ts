@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Small D1 helpers.
 
 export type Row = Record<string, unknown>;

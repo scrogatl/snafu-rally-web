@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Scorer routes (SPEC 5.6).
 import { env } from 'cloudflare:test';
 import { beforeEach, describe, expect, it } from 'vitest';

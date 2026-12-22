@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Rider routes (SPEC 5.4) and the public leader board / reference photos (5.5, 5.8).
 import { env } from 'cloudflare:test';
 import { beforeEach, describe, expect, it } from 'vitest';

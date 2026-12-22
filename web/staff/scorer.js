@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Page script for scorer.html (kept out of the page: the CSP allows same-origin script files only).
 import { $, esc, api, fmtTime, errorText, showMessage, currentStaff, notOnList, SIGNED_OUT,
          navBar, wireSignOut, shrinkImage, newId, sortableTable, remember, keep } from '../lib.js';

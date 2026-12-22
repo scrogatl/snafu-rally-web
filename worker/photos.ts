@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Photos in R2 (SPEC 5.8): keys, upload checks, serving, copy, delete.
 //
 // One private bucket. Prefixes:

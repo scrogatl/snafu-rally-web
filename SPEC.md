@@ -1016,7 +1016,11 @@ is any other.
 ### 8.2 Browser tests (`tests/web/*.test.mjs`, Playwright Chromium + `node:test`)
 `harness.mjs` starts `wrangler dev --env dev --port 8788 --persist-to tmp/test-state` (fresh state
 each run), applies migrations, loads `tests/seed.sql`, and opens browser contexts: riders by link,
-staff with `extraHTTPHeaders: { 'X-Dev-Email': ... }`. Tests fail on page errors. Tests:
+staff with `extraHTTPHeaders: { 'X-Dev-Email': ... }`. Each test starts with `reset()` (every table
+back to the seed, settings to the defaults) and builds its data through the API, so tests do not
+depend on each other. Test files run one at a time (they share the port). Dropped replies are made
+with `page.route` (`route.fetch()` then `route.abort()`: the server got the request, the page did
+not get the answer). Tests fail on page errors. Tests:
 1. rider: submit with photo -> `Received`; one upload, one claim with the photo fingerprint.
 2. rider poor signal: pick a photo, `context.setOffline(true)`, Submit -> the "photo is kept" message,
    the draft badge, no claim; back online -> `Signal is back - you can submit now.`; Submit -> one

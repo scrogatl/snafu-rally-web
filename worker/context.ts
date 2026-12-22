@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // What a route handler gets: the request, bindings, path params, and who is calling.
 import type { Env } from './env';
 import type { Rider, Staff } from './auth';

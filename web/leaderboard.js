@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Page script for leaderboard.html (kept out of the page: the CSP allows same-origin script files only).
 import { $, esc, api, ago, errorText, isNetworkError, showMessage, currentStaff, navBar, wireSignOut } from './lib.js';
 

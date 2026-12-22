@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Worker tests run inside the Workers runtime (Miniflare) with the env.dev config.
 // Every test starts from an empty D1 and R2 with the migrations applied (tests/worker/setup.ts).
 //

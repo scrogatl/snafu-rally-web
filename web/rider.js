@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Page script for rider.html (kept out of the page: the CSP allows same-origin script files only).
 import { $, esc, fmtTime, api, errorText, isNetworkError, showMessage, shrinkImage, sha256Hex, newId } from './lib.js';
 

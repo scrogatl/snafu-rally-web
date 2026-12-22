@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Admin routes (SPEC 5.7): settings, riders, bonuses, combos, imports, deletes, bonus photos.
 import type { Ctx } from './context';
 import { readJson } from './context';

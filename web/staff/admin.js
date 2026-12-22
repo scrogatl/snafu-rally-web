@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Page script for admin.html (kept out of the page: the CSP allows same-origin script files only).
 import { $, esc, api, errorText, showMessage, currentStaff, notOnList, navBar, wireSignOut,
          sortableTable } from '../lib.js';

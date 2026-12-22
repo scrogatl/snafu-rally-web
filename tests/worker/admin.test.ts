@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Admin routes (SPEC 5.7).
 import { env } from 'cloudflare:test';
 import { beforeEach, describe, expect, it } from 'vitest';

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Database rules (SPEC 4 and 12.1): constraints, triggers, audit and scoring views.
 import { env } from 'cloudflare:test';
 import { beforeEach, describe, expect, it } from 'vitest';

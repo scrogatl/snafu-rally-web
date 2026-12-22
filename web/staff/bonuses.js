@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Page script for bonuses.html (kept out of the page: the CSP allows same-origin script files only).
 import { $, esc, api, fmtTime, errorText, showMessage, currentStaff, notOnList, navBar, wireSignOut,
          sortableTable, shrinkImage, remember, keep } from '../lib.js';

@@ -14,7 +14,8 @@ Worker tests per module; details the spec left open are in SPEC 5.9) and step 3 
 the new API; each page's script is a same-origin `<page>.js` file because the CSP allows no inline
 scripts; `tests/seed.sql` holds local test data) and step 4 (`security.test.ts`; `vitest.config.ts` hands it SPEC.md,
 `web/_headers` and the Worker source as `TEST_*` bindings, since the tests run with no file system).
-Next: step 5 browser tests. Notes for later are in `TODO.md`. The old tests no longer run from `npm test`. Remove `supabase/`, `netlify.toml`,
+Step 5 is done too (`tests/web/`: rider, staff, scout and pages test files against the real Worker).
+Next: step 6 (README, admin guide, remove Supabase). Notes for later are in `TODO.md`. The old tests no longer run from `npm test`. Remove `supabase/`, `netlify.toml`,
 `scripts/write-config.mjs` and the old tests once the new build replaces them.
 
 ## Event profile (drives design choices)
@@ -131,7 +132,9 @@ or load `tests/seed.sql`.
   tokens are signed with a per-run test key (`ACCESS_JWKS`, test only). `security.test.ts` compares the route table with SPEC 5.3
   and calls every route as anon, rider 1, rider 2, stranger, scouter, scorer and admin.
 - `tests/web/*.test.mjs` (Playwright + `node:test`): `harness.mjs` starts `wrangler dev --env dev`
-  with fresh local state, applies migrations, loads `tests/seed.sql`. Poor-signal tests use
+  on port 8788 with fresh local state in `tmp/test-state`, applies migrations, loads `tests/seed.sql`;
+  each test calls `reset()` (back to the seed with one `wrangler d1 execute`) and sets up its data
+  through the API. The files run one at a time (`--test-concurrency=1`): they share the port. Poor-signal tests use
   `context.setOffline(true)`: the draft survives a failed send, Submit again gives one claim, and
   re-picking the same photo is answered `Already received`. Also file checks (no secrets, same-origin scripts only, CSP, dev sign-in off in
   production config) and the hostile-text test on every page.

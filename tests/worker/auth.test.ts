@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Who is calling (SPEC 5.2): Access tokens, dev sign-in guard, roles, staff_seen.
 import { env } from 'cloudflare:test';
 import { beforeEach, describe, expect, it } from 'vitest';

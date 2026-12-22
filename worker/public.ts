@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Public routes (SPEC 5.5, 5.8): leader board and reference photos.
 import type { Ctx } from './context';
 import type { Env } from './env';

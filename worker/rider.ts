@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Rider routes (SPEC 5.4): session, photo upload, submit, own photo view.
 import type { Ctx } from './context';
 import { readJson } from './context';

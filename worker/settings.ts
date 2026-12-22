@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // The single settings row.
 import type { Env } from './env';
 import { first } from './db';

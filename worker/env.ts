@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Bindings and vars the Worker gets (wrangler.jsonc).
 export interface Env {
   DB: D1Database;

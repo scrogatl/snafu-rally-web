@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Page script for scout.html (kept out of the page: the CSP allows same-origin script files only).
 import { $, esc, api, fmtTime, errorText, isNetworkError, showMessage, shrinkImage, newId, currentStaff,
          notOnList, navBar, wireSignOut, remember, keep, SIGNED_OUT } from '../lib.js';

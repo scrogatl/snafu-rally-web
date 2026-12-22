@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // THE route table (SPEC 5.3). Every request that touches data goes through one of these, and the
 // Worker checks the role before the handler runs. tests/worker/security.test.ts compares this
 // table with the list in SPEC 5.3, so a new route fails the tests until it is added there too.

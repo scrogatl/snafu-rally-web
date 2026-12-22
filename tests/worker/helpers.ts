@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Shared test data and request helpers for the Worker tests.
 import { env, SELF } from 'cloudflare:test';
 import { SignJWT, importJWK } from 'jose';

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // RuleError and the JSON replies (SPEC 5.1).
 
 // Thrown anywhere in a handler; becomes { error: message } with that status.

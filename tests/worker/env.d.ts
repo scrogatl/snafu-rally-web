@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Test bindings added in vitest.config.ts.
 declare namespace Cloudflare {
   interface Env {

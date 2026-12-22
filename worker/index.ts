@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Fetch handler (SPEC 5.1): staff page guard, write guard, router, role checks, error replies.
 import type { Env } from './env';
 import type { Ctx } from './context';

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Scorer routes (SPEC 5.6): claims list / decide / add, staff photos, lists, summary, activity.
 import type { Ctx } from './context';
 import { readJson } from './context';
