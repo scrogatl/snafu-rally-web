@@ -17,6 +17,7 @@ async function start() {
     return;
   }
 
+  me = who.email;
   app.innerHTML = `${navBar('admin.html', who)}
     <h1>Admin</h1>
     <p class="muted">Bonuses, combos, their import and scouter photos are on the <a href="bonuses.html">Bonuses</a> page.</p>
@@ -47,6 +48,16 @@ async function start() {
       <div id="riders-msg" class="msg" hidden></div>
       <details class="fold" data-fold="admin_fold_riders"><summary><span class="fold-count"></span></summary>
         <div id="riders"></div>
+      </details>
+    </div>
+
+    <div class="card"><h2>Scorers and admins</h2>
+      <p class="muted">Scorers review claims. Admins can also use the Admin and Bonuses pages. They sign in with a
+        one-time code sent to their email. The last admin cannot be removed or made a scorer only.</p>
+      <div class="row"><button type="button" data-add="scorer">Add scorer</button></div>
+      <div id="scorers-msg" class="msg" hidden></div>
+      <details class="fold" data-fold="admin_fold_scorers"><summary><span class="fold-count"></span></summary>
+        <div id="scorers"></div>
       </details>
     </div>
 
@@ -110,6 +121,8 @@ async function saveSettings(ev) {
 // ---- Riders and scouters: lists ----
 let riders = [];
 let scouters = [];
+let scorers = [];
+let me = '';
 const tables = {};
 const linkFor = (t) => new URL(`/rider.html?t=${t}`, location.origin).href;
 
@@ -117,6 +130,7 @@ const folds = {};
 function makeTables() {
   folds.riders = foldList($('[data-fold="admin_fold_riders"]'));
   folds.scouters = foldList($('[data-fold="admin_fold_scouters"]'));
+  folds.scorers = foldList($('[data-fold="admin_fold_scorers"]'));
   const btn = (attrs, label, cls = 'link') => `<button type="button" class="${cls}" ${attrs}>${label}</button>`;
   tables.riders = sortableTable($('#riders'), [
     { key: 'rider_number', label: '#', num: true },
@@ -138,19 +152,33 @@ function makeTables() {
     { key: 'actions', label: '', nosort: true, cell: (s) => `<div class="row-actions">
         ${btn(`data-edit-scouter="${esc(s.email)}"`, 'Edit')}${btn(`data-del-scouter="${esc(s.email)}"`, 'Delete')}</div>` },
   ], { sort: { key: 'name', dir: 'asc' }, store: 'admin_sort_scouters', empty: 'No scouters yet.' });
+
+  tables.scorers = sortableTable($('#scorers'), [
+    { key: 'email', label: 'Email', cell: (s) => `${esc(s.email)}${s.email === me ? ' <span class="muted">(you)</span>' : ''}` },
+    { key: 'is_admin', label: 'Role', value: (s) => (s.is_admin ? 'Admin' : 'Scorer') },
+    { key: 'last_seen_at', label: 'Last seen', desc: true, value: (s) => (s.last_seen_at ? new Date(s.last_seen_at).getTime() : null),
+      cell: (s) => esc(ago(s.last_seen_at)) },
+    { key: 'actions', label: '', nosort: true, cell: (s) => `<div class="row-actions">
+        ${btn(`data-role-scorer="${esc(s.email)}"`, s.is_admin ? 'Make scorer only' : 'Make admin')}
+        ${btn(`data-del-scorer="${esc(s.email)}"`, 'Remove')}</div>` },
+  ], { sort: { key: 'is_admin', dir: 'asc' }, store: 'admin_sort_scorers', empty: 'No scorers yet.' });
 }
 
 async function loadAll() {
-  const [r, s] = await Promise.allSettled([api('/api/staff/admin/riders'), api('/api/staff/admin/scouters')]);
-  for (const [res, el] of [[r, '#riders-msg'], [s, '#scouters-msg']]) {
+  const [r, s, sc] = await Promise.allSettled([api('/api/staff/admin/riders'), api('/api/staff/admin/scouters'),
+    api('/api/staff/admin/scorers')]);
+  for (const [res, el] of [[r, '#riders-msg'], [s, '#scouters-msg'], [sc, '#scorers-msg']]) {
     showMessage($(el), res.status === 'rejected' ? saveError(res.reason) : '', 'error');
   }
   if (r.status === 'fulfilled') riders = r.value;
   if (s.status === 'fulfilled') scouters = s.value;
+  if (sc.status === 'fulfilled') scorers = sc.value;
   tables.riders.set(riders);
   tables.scouters.set(scouters);
   folds.riders.count(riders.length, riders.length, 'rider', 'riders');
   folds.scouters.count(scouters.length, scouters.length, 'scouter', 'scouters');
+  tables.scorers.set(scorers);
+  folds.scorers.count(scorers.length, scorers.length, 'scorer', 'scorers');
 }
 
 function downloadLinks() {
@@ -168,6 +196,33 @@ async function onListClick(ev) {
   const d = t.dataset;
   if (d.add === 'rider') return editRider(null);
   if (d.add === 'scouter') return editScouter(null);
+  if (d.add === 'scorer') return addScorer();
+  if (d.roleScorer) {
+    const s = scorers.find((x) => x.email === d.roleScorer);
+    const toAdmin = !s.is_admin;
+    const ask = toAdmin ? `Make ${s.email} an admin? Admins can change everything on the Admin and Bonuses pages.`
+      : s.email === me ? 'Make yourself a scorer only? You will no longer be able to open the Admin and Bonuses pages.'
+        : `Make ${s.email} a scorer only?`;
+    if (!confirm(ask)) return;
+    let error = null;
+    try {
+      await api(`/api/staff/admin/scorers/${encodeURIComponent(s.email)}`, { method: 'PUT', body: { is_admin: toAdmin } });
+    } catch (e) { error = e; }
+    if (!error && !toAdmin && s.email === me) return location.reload();
+    await loadAll();
+    return showMessage($('#scorers-msg'), error ? saveError(error)
+      : `${s.email} is now ${toAdmin ? 'an admin' : 'a scorer only'}.`, error ? 'error' : 'ok');
+  }
+  if (d.delScorer) {
+    const ask = d.delScorer === me ? 'Remove yourself from the scorer list? You will no longer be able to use the staff pages.'
+      : `Remove ${d.delScorer} from the scorer list?`;
+    if (!confirm(ask)) return;
+    let error = null;
+    try { await api(`/api/staff/admin/scorers/${encodeURIComponent(d.delScorer)}`, { method: 'DELETE' }); } catch (e) { error = e; }
+    if (!error && d.delScorer === me) return location.reload();
+    await loadAll();
+    return showMessage($('#scorers-msg'), error ? saveError(error) : `Removed ${d.delScorer}.`, error ? 'error' : 'ok');
+  }
   if (d.editRider) return editRider(riders.find((r) => String(r.id) === d.editRider));
   if (d.editScouter) return editScouter(scouters.find((s) => s.email === d.editScouter));
   if (d.newlink) {
@@ -228,6 +283,20 @@ function editScouter(s) {
       return '';
     } catch (e) { return saveError(e); }
   }, '', loadAll);
+}
+
+function addScorer() {
+  openEditor('Add scorer', [
+    { id: 'email', label: 'Email', type: 'email', value: '', required: true,
+      help: 'They sign in with a one-time code sent to this address.' },
+  ], async (v) => {
+    const email = v.email.toLowerCase();
+    if (!email.includes('@')) return 'Enter an email address.';
+    try {
+      await api('/api/staff/admin/scorers', { method: 'POST', body: { email, is_admin: $('#f-admin').checked } });
+      return '';
+    } catch (e) { return saveError(e); }
+  }, `<label class="check"><input type="checkbox" id="f-admin"> Admin (can also use the Admin and Bonuses pages)</label>`, loadAll);
 }
 
 // ---- Delete everything of one kind ----

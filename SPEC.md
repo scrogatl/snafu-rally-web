@@ -166,8 +166,11 @@ SQLite rules used throughout:
 **scorers**
 - `email text primary key check (email = lower(email) and length(email) > 3)`
 - `is_admin` boolean, default 0
-- Changed only with SQL (`wrangler d1 execute`, or the D1 console in the dashboard), never from the
-  pages. Nobody is promoted automatically: the first admin is added by hand (README).
+- Admins change it on the admin page (5.7, Scorers card in 6.8). Nobody is promoted automatically:
+  the first admin is added by hand with SQL (README), which also stays the way back in if the list is
+  ever wrong. (The comment in `0001_initial.sql` still says "only with SQL"; applied migrations are
+  never edited.) The last admin is guarded in the Worker's SQL, not by a trigger, so a reset or a
+  hand-run SQL fix can still change any row. Staff changes keep no history (only claims do).
 
 **staff_seen** (when each staff email last used the staff API)
 - `email text primary key`, `last_seen_at text not null`
@@ -366,6 +369,10 @@ with this list, so a new route fails them until it is added here on purpose.
 | PUT | `/api/staff/admin/combos/<CODE>` | admin | set a combo's members (empty = remove) |
 | POST | `/api/staff/admin/import/combos` | admin | replace all combos |
 | POST | `/api/staff/admin/delete-all` | admin | delete all claims / riders / bonuses / combos |
+| GET | `/api/staff/admin/scorers` | admin | scorer list: email, is_admin, last_seen_at (5.7) |
+| POST | `/api/staff/admin/scorers` | admin | add scorer `{ email, is_admin }` |
+| PUT | `/api/staff/admin/scorers/<email>` | admin | make admin or scorer only `{ is_admin }`; never the last admin |
+| DELETE | `/api/staff/admin/scorers/<email>` | admin | remove scorer (also yourself); never the last admin |
 | GET | `/api/staff/admin/scouters` | admin | scouter list (12.1) |
 | POST | `/api/staff/admin/scouters` | admin | add scouter |
 | PUT | `/api/staff/admin/scouters/<email>` | admin | rename scouter |
@@ -521,6 +528,17 @@ feed` (newest 300 rows of `claim_activity`), `riders` (`rider_activity`), `staff
   not in its own list (`'A combo cannot include itself.'`), every member exists
   (`'Bonus not found: A, B.'`), not exactly one member (`'A combo needs at least 2 bonuses.'`).
   Replaces that combo's rows in one batch; an empty list removes the combo. Reply `{ members }` (count).
+- **Scorers** (admins only). List: `email, is_admin, last_seen_at` (from `staff_seen`), admins first,
+  then by email. Add `{ email, is_admin }`: email lower case and must look like one (`'Enter an email
+  address.'`), `is_admin` a JSON boolean (else `'Bad request.'`); duplicate ->
+  `'<email> is already on the scorer list.'` Role `PUT .../scorers/<email>` `{ is_admin }`; remove
+  `DELETE .../scorers/<email>`; unknown email -> 404 `'Scorer not found.'`. An admin may demote or
+  remove themself. The last admin cannot be removed (`'You cannot remove the last admin. Make someone
+  else an admin first.'`) or demoted (`'You cannot take admin away from the last admin. Make someone
+  else an admin first.'`): the update and delete repeat the admin count in their `where`
+  (`is_admin = 0 or (select count(*) from scorers where is_admin = 1) > 1`), so two admins removing
+  each other at once leave one. Changes take effect on the person's next request (roles are read per
+  request, 5.2). No super admin.
 - **Delete all** body `{ what, confirm }`: `what` in `claims`, `riders`, `bonuses`, `combos` (else
   `'Unknown list <what>.'`); `confirm` must be exactly `DELETE ALL <WHAT>` in upper case (else
   `'Type DELETE ALL <WHAT> to confirm.'`). Claims: delete all (events cascade). Riders: delete all
@@ -837,6 +855,14 @@ admin.html has a Scouters card (12.5). The CSV checks and edit dialog code are s
   (confirm `Delete rider <n> <name> and all of their claims?`).
 - **Edit dialog** (`<dialog id="edit">`, one form): Save / Cancel; errors shown inside; on success it
   closes and the lists reload. Rider: number, name, email.
+- **Scorers and admins** card (above Scouters; `GET /api/staff/admin/scorers`): "Add scorer" (edit dialog:
+  email, and an `Admin` check box `#f-admin`). Columns Email (`(you)` after your own), Role (Admin /
+  Scorer), Last seen, and `Make admin` / `Make scorer only` and `Remove`, each after a confirm
+  (`Make <email> an admin? ...`, `Remove <email> from the scorer list?`; for yourself
+  `Make yourself a scorer only? ...` / `Remove yourself from the scorer list? ...`). Results:
+  `<email> is now an admin.` / `<email> is now a scorer only.` / `Removed <email>.`, or the server's
+  refusal. After demoting or removing yourself the page reloads (and shows the not-admin message).
+  Folds like the other lists (`admin_fold_scorers`); sort remembered as `admin_sort_scorers`.
 - **Delete** card: select All claims / All riders / All bonuses / All combos with help text for each,
   input placeholder `Type DELETE ALL <KIND>`, red `Delete all <kind>` button ->
   `POST /api/staff/admin/delete-all`. Shows `Deleted <n> <kind>` (singular for 1).
@@ -920,7 +946,7 @@ R2 through bindings, and Access tokens are checked against Cloudflare's public k
    pattern to the host name.
 6. `npm run deploy`. Then add the first admin:
    `npx wrangler d1 execute snafu-rally --remote --command "insert into scorers (email, is_admin) values ('you@example.com', 1)"`.
-   More scorers the same way (`0` for review only).
+   More scorers are added on the admin page (Scorers card), or the same way (`0` for review only).
 7. Optional automatic deploys: Workers & Pages -> the Worker -> Settings -> Builds -> connect the GitHub
    repo, production branch `main`, deploy command `npm run deploy`. **Turn off builds for other
    branches**: a preview version would use the same production database and bucket.
@@ -1012,7 +1038,7 @@ is any other.
   - riders: nothing of another rider, no emails, no tokens, no penalties in any rider reply; other
     rider's photo, `..`, other prefixes, staff photos not on their claims all 404;
   - scorers never receive rider tokens (only the admin riders route has them); scorers cannot reach
-    admin or scout routes; nobody can change `scorers` through any route;
+    admin or scout routes; only the three admin scorer routes change `scorers`;
   - `/photos/ref/` serves only `bonus/` keys in use; nothing lists the bucket;
   - a forced database error answers the plain 500 message with no SQL or stack;
   - JSON over 64 KB and photos over 10 MB refused; an HTML file sent as `image/jpeg` refused;
@@ -1113,7 +1139,6 @@ ARSN,WXYZ
 - Combos of combos (one level only).
 - Live push updates; polling is enough.
 - A zip of all claim photos.
-- Adding or changing scorers from the pages (SQL only, on purpose).
 - More than one event per deployment.
 
 ---

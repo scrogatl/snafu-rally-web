@@ -65,7 +65,9 @@ Not yet done: SPEC 11 items 2-4 (a real deploy and real phones). Notes for later
 - Writes that depend on a count or state repeat the condition in the SQL statement or run in one
   `db.batch()`, so two requests at once cannot both pass.
 - Staff writes need header `X-Rally: 1` and a same-origin `Origin` (CSRF guard). No CORS.
-- Scorers are added only with SQL (`wrangler d1 execute` or the D1 console), never from the pages.
+- Admins add, promote, demote and remove scorers on the admin page; the first admin is added with SQL.
+  An admin may remove themself, but the Worker refuses to remove or demote the last admin (the admin
+  count is in the same SQL statement). No super admin; staff changes keep no history.
   Scouters are added on the admin page.
 - Scorers never receive rider tokens; only the admin riders route returns them.
 - Photos are shrunk on the phone (~1600 px JPEG) before upload; the Worker also checks size (10 MB),

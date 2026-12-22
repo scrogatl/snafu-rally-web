@@ -42,6 +42,72 @@ export async function saveSettings(ctx: Ctx) {
   return settingsReply(await getSettings(ctx.env));
 }
 
+// ---- Scorers (only admins; the last admin cannot be removed or demoted) --------------------------
+
+const LAST_ADMIN_REMOVE = 'You cannot remove the last admin. Make someone else an admin first.';
+const LAST_ADMIN_DEMOTE = 'You cannot take admin away from the last admin. Make someone else an admin first.';
+
+function adminFlag(v: unknown): number {
+  if (typeof v !== 'boolean') throw new RuleError(400, 'Bad request.');
+  return v ? 1 : 0;
+}
+
+export async function listScorers(ctx: Ctx) {
+  return all(
+    ctx.env.DB,
+    `select s.email, s.is_admin, v.last_seen_at
+       from scorers s left join staff_seen v on v.email = s.email
+      order by s.is_admin desc, s.email`,
+  );
+}
+
+export async function addScorer(ctx: Ctx) {
+  const b = await readJson(ctx);
+  const email = str(b.email).toLowerCase();
+  if (!looksLikeEmail(email)) throw new RuleError(400, 'Enter an email address.');
+  const isAdmin = adminFlag(b.is_admin);
+  try {
+    await run(ctx.env.DB, 'insert into scorers (email, is_admin) values (?, ?)', email, isAdmin);
+  } catch (err) {
+    if (isUniqueOn(err, 'scorers.email')) throw new RuleError(400, `${email} is already on the scorer list.`);
+    throw err;
+  }
+  return { email, is_admin: isAdmin };
+}
+
+// The count of admins is checked in the same statement, so two admins demoting or removing
+// each other at once cannot leave no admin.
+export async function setScorerRole(ctx: Ctx) {
+  const email = ctx.params.email.trim().toLowerCase();
+  const isAdmin = adminFlag((await readJson(ctx)).is_admin);
+  const changed = await run(
+    ctx.env.DB,
+    `update scorers set is_admin = ?1 where email = ?2
+        and (?1 = 1 or is_admin = 0 or (select count(*) from scorers where is_admin = 1) > 1)`,
+    isAdmin, email,
+  );
+  if (!changed) {
+    const found = await first(ctx.env.DB, 'select 1 as ok from scorers where email = ?', email);
+    throw found ? new RuleError(400, LAST_ADMIN_DEMOTE) : new RuleError(404, 'Scorer not found.');
+  }
+  return { email, is_admin: isAdmin };
+}
+
+export async function removeScorer(ctx: Ctx) {
+  const email = ctx.params.email.trim().toLowerCase();
+  const changed = await run(
+    ctx.env.DB,
+    `delete from scorers where email = ?
+        and (is_admin = 0 or (select count(*) from scorers where is_admin = 1) > 1)`,
+    email,
+  );
+  if (!changed) {
+    const found = await first(ctx.env.DB, 'select 1 as ok from scorers where email = ?', email);
+    throw found ? new RuleError(400, LAST_ADMIN_REMOVE) : new RuleError(404, 'Scorer not found.');
+  }
+  return { deleted: changed };
+}
+
 // ---- Riders ------------------------------------------------------------------------------------
 
 interface RiderIn { rider_number: number; name: string; email: string | null }

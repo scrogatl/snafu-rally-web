@@ -79,14 +79,14 @@ npm run deploy
 This checks the config, applies any new database migrations and deploys the Worker. Running it
 again is harmless: migrations already applied are skipped.
 
-**6. Add the first admin.** Scorers and admins are added only with SQL, on purpose (nobody can make
-themselves a scorer from the pages). Use lower case emails; `1` makes an admin, `0` a scorer who only
-reviews claims:
+**6. Add the first admin.** The first admin is added with SQL (nobody can make themselves a scorer
+from the pages). After that, admins add more scorers and admins on the admin page. Use a lower case
+email; `1` makes an admin:
 ```bash
 npx wrangler d1 execute snafu-rally --remote --command "insert into scorers (email, is_admin) values ('you@example.com', 1)"
 ```
-The same command adds more scorers. The D1 console in the Cloudflare dashboard works too. To make a
-scorer an admin: `update scorers set is_admin = 1 where email = '...'`.
+The D1 console in the Cloudflare dashboard works too. The same command is the way back in if every
+admin is ever lost (the app refuses to remove the last admin, but SQL can still change anything).
 
 **7. Try it.** Open `https://app.snafurally.com/staff/admin.html`, sign in with your email, and follow
 the [admin guide](docs/admin-guide.md): import the files in `samples/`, open a rider link on your phone,

@@ -349,3 +349,57 @@ test('admin: the riders and scouters lists fold away with a count, and stay fold
   await page.locator('#riders tbody tr', { hasText: 'Cy Rider' }).waitFor();
   assert.deepEqual(errors, []);
 });
+
+test('admin: scorers card adds, promotes and removes scorers; the last admin is kept; removing yourself signs you out of the pages', async () => {
+  const { page, errors, dialogs } = await newPage({ as: ADMIN });
+  await page.goto('/staff/admin.html');
+  const fold = page.locator('[data-fold="admin_fold_scorers"]');
+  await fold.locator('.fold-count', { hasText: '2 scorers' }).waitFor();
+  const table = async () => page.$$eval('#scorers tbody tr', (trs) => trs.map((t) => [...t.cells].slice(0, 2).map((c) => c.textContent.trim())));
+  assert.deepEqual(await table(), [[`${ADMIN} (you)`, 'Admin'], [SCORER, 'Scorer']]);
+
+  // Add a scorer, then an admin
+  const edit = page.locator('#edit');
+  await page.click('[data-add="scorer"]');
+  await edit.locator('#f-email').fill('Nia.New@Example.com');
+  await edit.getByRole('button', { name: 'Save' }).click();
+  await fold.locator('.fold-count', { hasText: '3 scorers' }).waitFor();
+  await page.click('[data-add="scorer"]');
+  await edit.locator('#f-email').fill('nia.new@example.com');
+  await edit.getByRole('button', { name: 'Save' }).click();
+  await edit.getByText('nia.new@example.com is already on the scorer list.').waitFor();
+  await edit.locator('#f-email').fill('boss@example.com');
+  await edit.locator('#f-admin').check();
+  await edit.getByRole('button', { name: 'Save' }).click();
+  await fold.locator('.fold-count', { hasText: '4 scorers' }).waitFor();
+  assert.deepEqual(rows('select email, is_admin from scorers order by email'), [
+    { email: ADMIN, is_admin: 1 }, { email: 'boss@example.com', is_admin: 1 },
+    { email: 'nia.new@example.com', is_admin: 0 }, { email: SCORER, is_admin: 0 }]);
+
+  // Promote, demote, remove
+  await page.click(`[data-role-scorer="${SCORER}"]`);
+  await page.locator('#scorers-msg', { hasText: `${SCORER} is now an admin.` }).waitFor();
+  assert.match(dialogs.at(-1), /Make scorer@example\.com an admin\?/);
+  await page.click(`[data-role-scorer="${SCORER}"]`);
+  await page.locator('#scorers-msg', { hasText: `${SCORER} is now a scorer only.` }).waitFor();
+  await page.click('[data-del-scorer="nia.new@example.com"]');
+  await page.locator('#scorers-msg', { hasText: 'Removed nia.new@example.com.' }).waitFor();
+
+  // The other admin goes; then I am the last admin and the server refuses
+  await page.click('[data-del-scorer="boss@example.com"]');
+  await page.locator('#scorers-msg', { hasText: 'Removed boss@example.com.' }).waitFor();
+  await page.click(`[data-del-scorer="${ADMIN}"]`);
+  await page.locator('#scorers-msg', { hasText: 'You cannot remove the last admin. Make someone else an admin first.' }).waitFor();
+  assert.match(dialogs.at(-1), /Remove yourself from the scorer list\?/);
+  await page.click(`[data-role-scorer="${ADMIN}"]`);
+  await page.locator('#scorers-msg', { hasText: 'You cannot take admin away from the last admin.' }).waitFor();
+
+  // With another admin, I can make myself a scorer only: the page reloads without the admin tools
+  await api('/api/staff/admin/scorers', { as: ADMIN, body: { email: 'boss@example.com', is_admin: true } });
+  await page.reload();
+  await page.locator(`[data-role-scorer="${ADMIN}"]`).click();
+  await page.getByText('The admin page is for rally admins only').waitFor();
+  assert.match(dialogs.at(-1), /Make yourself a scorer only\?/);
+  assert.deepEqual(rows(`select is_admin from scorers where email = '${ADMIN}'`), [{ is_admin: 0 }]);
+  assert.deepEqual(errors, []);
+});

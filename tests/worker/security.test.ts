@@ -130,6 +130,7 @@ async function fingerprint(): Promise<string> {
   return JSON.stringify(out);
 }
 
+const SCORER_ROUTES = new Set(['POST /api/staff/admin/scorers', 'PUT /api/staff/admin/scorers/<email>', 'DELETE /api/staff/admin/scorers/<email>']);
 const scorersRows = async () => JSON.stringify((await env.DB.prepare('select * from scorers order by email').all()).results);
 
 // ---- One request per route ---------------------------------------------------------------------
@@ -180,6 +181,10 @@ const REQ: Record<string, (f: Fx) => Req> = {
     body: { rows: [{ combo_code: 'ARSN', member_code: 'ABCD' }, { combo_code: 'ARSN', member_code: 'ABC1' }] },
   }),
   'POST /api/staff/admin/delete-all': () => ({ path: '/api/staff/admin/delete-all', body: { what: 'claims', confirm: 'DELETE ALL CLAIMS' } }),
+  'GET /api/staff/admin/scorers': () => ({ path: '/api/staff/admin/scorers' }),
+  'POST /api/staff/admin/scorers': () => ({ path: '/api/staff/admin/scorers', body: { email: 'new.scorer@example.com', is_admin: false } }),
+  'PUT /api/staff/admin/scorers/<email>': () => ({ path: `/api/staff/admin/scorers/${encodeURIComponent(SCORER)}`, body: { is_admin: true } }),
+  'DELETE /api/staff/admin/scorers/<email>': () => ({ path: `/api/staff/admin/scorers/${encodeURIComponent(SCORER)}` }),
   'GET /api/staff/admin/scouters': () => ({ path: '/api/staff/admin/scouters' }),
   'POST /api/staff/admin/scouters': () => ({ path: '/api/staff/admin/scouters', body: { email: 'new.scout@example.com', name: 'New Scout' } }),
   'PUT /api/staff/admin/scouters/<email>': () => ({ path: `/api/staff/admin/scouters/${encodeURIComponent(SCOUTER)}`, body: { name: 'Renamed' } }),
@@ -298,8 +303,8 @@ describe('every route as every caller', () => {
       checkHeaders(res, `${key} as ${c.name}`);
     }
 
-    // Nobody can change the scorer list through any route.
-    expect(await scorersRows()).toBe(scorersBefore);
+    // Only the admin scorer routes can change the scorer list.
+    if (!SCORER_ROUTES.has(key)) expect(await scorersRows()).toBe(scorersBefore);
   });
 
   // The test requests really work for an allowed caller, so the refusals above mean something.

@@ -187,3 +187,63 @@ describe('delete all', () => {
     expect((await call('/api/staff/admin/riders', { as: SCORER })).status).toBe(403);
   });
 });
+
+describe('scorers', () => {
+  const at = (email: string) => `/api/staff/admin/scorers/${encodeURIComponent(email)}`;
+  const role = (email: string, is_admin: unknown, as = ADMIN) => callJson(at(email), { as, method: 'PUT', body: { is_admin } });
+  const remove = (email: string, as = ADMIN) => callJson(at(email), { as, method: 'DELETE' });
+  const rows = async () => (await env.DB.prepare('select email, is_admin from scorers order by email').all()).results;
+
+  it('admins list, add, promote, demote and remove scorers, with plain messages', async () => {
+    const list = (await admin('/api/staff/admin/scorers')).data;
+    expect(list.map((s: any) => [s.email, s.is_admin])).toEqual([[ADMIN, 1], [SCORER, 0]]);
+    expect(list[0]).toHaveProperty('last_seen_at');
+
+    expect((await admin('/api/staff/admin/scorers', { email: ' New@Example.com ', is_admin: false })).data)
+      .toEqual({ email: 'new@example.com', is_admin: 0 });
+    expect((await admin('/api/staff/admin/scorers', { email: 'new@example.com', is_admin: true })).data.error)
+      .toBe('new@example.com is already on the scorer list.');
+    expect((await admin('/api/staff/admin/scorers', { email: 'nope', is_admin: false })).data.error).toBe('Enter an email address.');
+    expect((await admin('/api/staff/admin/scorers', { email: 'x@example.com', is_admin: 'yes' })).status).toBe(400);
+    expect((await admin('/api/staff/admin/scorers', { email: 'x@example.com' })).status).toBe(400);
+
+    expect((await role('new@example.com', true)).data).toEqual({ email: 'new@example.com', is_admin: 1 });
+    expect((await role('new@example.com', false)).data).toEqual({ email: 'new@example.com', is_admin: 0 });
+    expect((await role('ghost@example.com', true)).status).toBe(404);
+    expect((await remove('new@example.com')).data).toEqual({ deleted: 1 });
+    expect((await remove('new@example.com')).data.error).toBe('Scorer not found.');
+    expect(await rows()).toEqual([{ email: ADMIN, is_admin: 1 }, { email: SCORER, is_admin: 0 }]);
+  });
+
+  it('only admins can change the list; a new scorer or admin can sign in at once', async () => {
+    expect((await callJson('/api/staff/admin/scorers', { as: SCORER, body: { email: 'x@example.com', is_admin: true } })).status).toBe(403);
+    expect((await role(SCORER, true, SCORER)).status).toBe(403);
+    expect((await callJson('/api/staff/admin/scorers', { as: SCORER })).status).toBe(403);
+    await admin('/api/staff/admin/scorers', { email: 'boss@example.com', is_admin: true });
+    expect((await callJson('/api/staff/me', { as: 'boss@example.com' })).data.role).toBe('admin');
+    await remove('boss@example.com');
+    expect((await callJson('/api/staff/me', { as: 'boss@example.com' })).data.role).toBe(null);
+  });
+
+  it('the last admin cannot be removed or demoted; with two, an admin can remove themself', async () => {
+    expect((await remove(ADMIN)).data.error).toBe('You cannot remove the last admin. Make someone else an admin first.');
+    expect((await role(ADMIN, false)).data.error).toBe('You cannot take admin away from the last admin. Make someone else an admin first.');
+    expect((await role(ADMIN, true)).status).toBe(200);   // staying admin is fine
+
+    await role(SCORER, true);
+    expect((await remove(ADMIN)).data).toEqual({ deleted: 1 });
+    expect((await callJson('/api/staff/admin/scorers', { as: ADMIN })).status).toBe(403);
+    expect((await remove(SCORER, SCORER)).data.error).toBe('You cannot remove the last admin. Make someone else an admin first.');
+    expect(await rows()).toEqual([{ email: SCORER, is_admin: 1 }]);
+  });
+
+  it('two admins removing each other at once leave one admin', async () => {
+    await role(SCORER, true);
+    const [a, b] = await Promise.all([remove(SCORER, ADMIN), remove(ADMIN, SCORER)]);
+    // One wins. The other is refused: as the last admin (400), or, if it ran second, because the
+    // caller is no longer on the list (403). Either way one admin is left.
+    expect([a.status, b.status].filter((x) => x === 200)).toHaveLength(1);
+    expect([a.status, b.status].filter((x) => x !== 200)[0]).toBeOneOf([400, 403]);
+    expect((await rows()).filter((r: any) => r.is_admin === 1)).toHaveLength(1);
+  });
+});

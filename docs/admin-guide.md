@@ -55,19 +55,16 @@ The home page links to all of them:
 You stay signed in on that browser for a week, or until you tap **Sign out** in the menu bar. Sign in
 the day before the rally on the device you will use, so there is no waiting for an email on the day.
 
-**Becoming a scorer or admin.** Scorers and admins cannot be added from the pages, on purpose. Someone
-who runs the Cloudflare account adds them, either in the dashboard (Workers & Pages -> D1 ->
-`snafu-rally` -> Console) or from a computer with this project (`npx wrangler d1 execute snafu-rally
---remote --command "..."`):
+**Adding scorers and admins.** Admin page -> **Scorers and admins** card:
+- **Add scorer**: their email. Tick **Admin** to let them use the Admin and Bonuses pages too.
+- **Make admin** / **Make scorer only** changes what they can do.
+- **Remove** takes them off the list. They can no longer use the staff pages.
 
-```sql
-insert into scorers (email, is_admin) values ('helper@example.com', 0);   -- scorer
-insert into scorers (email, is_admin) values ('boss@example.com', 1);     -- admin
-update scorers set is_admin = 1 where email = 'helper@example.com';       -- make a scorer an admin
-```
+Changes work at once, on that person's next page load. You can make yourself a scorer only, or remove
+yourself, as long as another admin is left: the app never lets the last admin go. (If every admin is
+ever lost anyway, whoever runs the Cloudflare account can add one with SQL; see the README.)
 
-Emails must be in lower case. Scouters are different: you add them yourself on the admin page
-(section 5).
+Scouters are on their own list, further down the admin page (section 5).
 
 If the page says your email "is not on the scorer list", it has not been added yet, or was added with
 a different spelling.
@@ -301,10 +298,10 @@ Pending and denied claims never count. A bonus counts once, however many times i
 | A rider's photo will not upload | Ask them to try another photo, or to send it to staff another way and add it with **Add claim** (you can attach the photo). |
 | The sign-in code does not arrive | Check spam (it comes from Cloudflare). Ask for a new code. If Google sign-in is turned on, use that. |
 | "Your sign-in has expired" | Reload the page and sign in again (sessions last a week). |
-| "Not on the scorer list" | Ask whoever runs the Cloudflare account to add the email in lower case (section 2). |
+| "Not on the scorer list" | An admin adds them on Admin -> Scorers and admins, spelled exactly as they type it (section 2). |
 | "Not on the scouter list" | Add them on Admin -> Scouters, spelled exactly as they type it. |
 | A scouter sent a photo for a bonus that is already done | The app refuses it and tells them. Nothing to do. |
-| The admin or Bonuses page says it is for admins only | You are a scorer, not an admin (section 2). |
+| The admin or Bonuses page says it is for admins only | You are a scorer, not an admin. Another admin can tap **Make admin** for you (section 2). |
 | A bonus cannot be deleted | Riders have claimed it. That is on purpose, so scores are not lost. |
 | Everything stops working during the rally | On the Workers Free plan a busy day can hit a daily limit, and the app stops until midnight UTC. Switch the account to Workers Paid for the rally month (section 13). |
 
@@ -333,7 +330,7 @@ before the real event. Riders, links and bonuses stay as they are.
 
 **Weeks before**
 - [ ] Cloudflare account on Workers Paid for the rally month
-- [ ] Scorers and admins added (section 2)
+- [ ] Scorers and admins added on the admin page (section 2)
 - [ ] Event name, attempts, rider page settings saved (section 3)
 - [ ] Bonuses imported, then combos (section 4)
 - [ ] Scouters added and told how to use the scout page (section 5)
