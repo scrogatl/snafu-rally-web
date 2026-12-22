@@ -17,6 +17,20 @@ export const PAGE_HEADERS: Record<string, string> = {
 };
 
 const WRITE_METHODS = new Set(['POST', 'PUT', 'DELETE', 'PATCH']);
+
+// Pages that do not exist, a staff page without a sign-in, and a page that failed on the server all
+// send the browser to the landing page, which says what happened (SPEC 6.4). Only a fixed code goes
+// in the address, never the path asked for (a mistyped rider link holds the rider's token).
+export type SplashCode = 'not-found' | 'sign-in' | 'server';
+function toSplash(code: SplashCode): Response {
+  return new Response(null, { status: 302, headers: { Location: `/?error=${code}`, 'Cache-Control': 'no-store' } });
+}
+const isPageRead = (req: Request) => req.method === 'GET' || req.method === 'HEAD';
+
+// An asset answer for a page request: a missing file goes to the landing page instead.
+function pageOrSplash(req: Request, res: Response): Response {
+  return res.status === 404 && isPageRead(req) ? toSplash('not-found') : res;
+}
 const STAFF_ROLES = new Set<Role>(['staff', 'scorer', 'admin', 'scouter', 'scouter_or_admin']);
 
 function withHeaders(res: Response, headers: Record<string, string>): Response {
@@ -38,13 +52,14 @@ async function staffPage(req: Request, env: Env, url: URL): Promise<Response> {
   try {
     await staffEmail(env, req, url);
   } catch {
+    if (isPageRead(req)) return toSplash('sign-in');
     return new Response('Sign in required. Open this page again to sign in.', {
       status: 401,
       headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', ...PAGE_HEADERS },
     });
   }
-  const res = await env.ASSETS.fetch(req);
-  return withHeaders(res, { ...PAGE_HEADERS, 'Cache-Control': 'no-store' });
+  const res = pageOrSplash(req, await env.ASSETS.fetch(req));
+  return res.status === 302 ? res : withHeaders(res, { ...PAGE_HEADERS, 'Cache-Control': 'no-store' });
 }
 
 async function api(req: Request, env: Env, url: URL, ectx: ExecutionContext): Promise<Response> {
@@ -88,10 +103,10 @@ async function api(req: Request, env: Env, url: URL, ectx: ExecutionContext): Pr
 export default {
   async fetch(req: Request, env: Env, ectx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
+    const isApi = /^\/(api|photos)(\/|$)/.test(url.pathname);
     try {
-      if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/photos/')) {
-        return await api(req, env, url, ectx);
-      }
+      // The API and photos keep their JSON errors: the pages show those messages themselves.
+      if (isApi) return await api(req, env, url, ectx);
       if (url.pathname === '/staff' || url.pathname.startsWith('/staff/')) {
         return await staffPage(req, env, url);
       }
@@ -99,9 +114,11 @@ export default {
       if (url.pathname === '/') {
         return await env.ASSETS.fetch(new Request(new URL('/index.html', url), req));
       }
-      return await env.ASSETS.fetch(req);
+      // Any other path reaches the Worker only when no file in web/ matches it.
+      return pageOrSplash(req, await env.ASSETS.fetch(req));
     } catch (err) {
-      return errorReply(err);
+      const reply = errorReply(err);
+      return !isApi && isPageRead(req) && reply.status >= 500 ? toSplash('server') : reply;
     }
   },
 } satisfies ExportedHandler<Env>;

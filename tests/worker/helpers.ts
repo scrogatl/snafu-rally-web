@@ -94,7 +94,8 @@ export async function call(path: string, opts: CallOpts = {}): Promise<Response>
     body = JSON.stringify(opts.body);
     headers['Content-Type'] ??= 'application/json';
   }
-  return SELF.fetch(`http://${opts.host || 'localhost'}${path}`, { method, headers, body });
+  // Redirects are not followed, so tests see the Worker's own reply.
+  return SELF.fetch(`http://${opts.host || 'localhost'}${path}`, { method, headers, body, redirect: 'manual' });
 }
 
 export async function callJson(path: string, opts: CallOpts = {}): Promise<{ status: number; data: any }> {

@@ -58,6 +58,33 @@ test('leader board: public table; a scorer gets the nav; hidden -> info and no t
 const listed = execFileSync('git', ['ls-files', '-co', '--exclude-standard'], { cwd: root }).toString().split('\n').filter(Boolean);
 const isText = (f) => /\.(m?js|ts|jsonc?|html|css|sql|md|toml|txt|csv|yml|yaml)$|(^|\/)(_headers|\.gitignore|LICENSE)$/.test(f);
 
+test('landing page: missing pages land here with a message; the address is cleaned; odd codes show fixed text', async () => {
+  const { page, errors } = await newPage();
+  await page.goto('/');
+  await page.getByRole('heading', { name: 'Snafu Rally' }).waitFor();
+  assert.equal(await page.isVisible('#error'), false, 'no message on a plain visit');
+  assert.equal(await page.isVisible('#dev'), true, 'dev sign-in on localhost');
+
+  // A mistyped rider link: the token must not travel to the landing page address.
+  await page.goto('/rider?t=11111111-1111-4111-8111-111111111111');
+  await page.locator('#error', { hasText: 'That page does not exist.' }).waitFor();
+  assert.equal(new URL(page.url()).pathname + new URL(page.url()).search, '/', 'code dropped from the address');
+  await page.reload();
+  assert.equal(await page.isVisible('#error'), false, 'a reload does not show it again');
+
+  await page.goto('/staff/no-such-page.html');
+  await page.locator('#error', { hasText: 'Please sign in' }).waitFor();
+
+  await page.goto('/?error=%3Cimg%20src%3Dx%3E');
+  await page.locator('#error', { hasText: 'Something went wrong. Try again, or start from this page.' }).waitFor();
+  assert.equal(await page.locator('img[src="x"]').count(), 0);
+
+  const res = await page.request.get('/api/no-such-route');
+  assert.equal(res.status(), 404, 'the API keeps its JSON 404');
+  assert.deepEqual(await res.json(), { error: 'Not found.' });
+  assert.deepEqual(errors, []);
+});
+
 test('files: no secrets in the repository', () => {
   const bad = [
     [/-----BEGIN [A-Z ]*PRIVATE KEY-----/, 'private key'],

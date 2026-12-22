@@ -283,7 +283,14 @@ Views hold no access rules (SQLite has none). Who may read what is decided by th
   a static file from `web/` (7.1). `/` serves `index.html` (with `html_handling: "none"` the asset
   server would answer 404).
 - `/staff/*` (pages): the Worker checks the Access token (5.2) and then serves the file from the
-  `ASSETS` binding. No token -> 401 page `Sign in required. Open this page again to sign in.`
+  `ASSETS` binding. No token: a GET or HEAD is redirected (302) to `/?error=sign-in`; any other method
+  gets the 401 text `Sign in required. Open this page again to sign in.`
+- **Missing pages and page errors** go to the landing page (6.4): a GET or HEAD for a page path
+  (anything but `/api`, `/photos` and the paths under them) that has no file in `web/` is redirected (302, `no-store`)
+  to `/?error=not-found`; one that fails with a 500 goes to `/?error=server`. Only the fixed code goes
+  in the address, never the path or query asked for (a mistyped rider link holds the token). Other
+  methods keep the plain 404. Unknown paths reach the Worker because the asset server hands it
+  every request with no matching file. `/api/*` and `/photos/*` always keep their JSON errors.
 - `/api/*`: look the route up in the route table (5.3). No match -> 404 `{ "error": "Not found." }`.
 - **Writes** (POST, PUT, DELETE) must carry header `X-Rally: 1`, and when an `Origin` header is
   present it must equal the request's own origin. Otherwise 403 `{ "error": "Request refused." }`.
@@ -693,10 +700,21 @@ consideration in section 10.)
   library and submits; the photo check catches a repeat.
 - `online` event while a draft is unsent: `Signal is back - you can submit now.`
 
-### 6.4 `index.html`
-Title "Rally Scoring". Card: "Riders: use the personal link the rally staff sent you." and links to
-leader board, scorer review, activity, admin, `Bonuses (admins)`, `Scouting (reference photos)`
-(staff links go to `/staff/...`).
+### 6.4 `index.html` (landing page)
+Title and heading "Snafu Rally" (HTML text, not part of the picture), "Bonus claims and scoring",
+over the picture `web/img/splash.jpg` (a CSS background; on wide screens the picture fills the left
+side and the cards sit on the right). An error message (below) shows under the title. A Riders card (open the personal link
+the staff sent; ask staff to send it again if lost) with a Leader board button, and a Rally staff
+card with links to scorer review, activity, admin, `Bonuses (admins)`, `Scouting (reference photos)`
+(staff links go to `/staff/...`). Then the dev sign-in box (7.5).
+
+`?error=<code>` shows an error message above the cards (5.1 sends missing pages and errors here):
+`not-found` -> `That page does not exist. If it was your rider link, check that you opened the whole
+link, or ask the rally staff to send it again.`; `sign-in` -> `Please sign in to use the staff pages.
+Open the staff page again below.`; `server` -> `Something went wrong on the server. Try again in a
+minute.`; any other value -> `Something went wrong. Try again, or start from this page.` The words
+always come from this list, never from the address. The page then drops `?error=` from the address
+(`history.replaceState`), so a reload does not show the message again.
 
 ### 6.5 `rider.html` (most important; beginners on phones)
 - `<meta name="referrer" content="no-referrer">` (the address holds the token).
@@ -1022,7 +1040,8 @@ creates riders 1 and 2, bonuses from the samples, a scorer, an admin and a scout
 is any other.
 - `core.test.ts`: routing (unknown path or method 404, params split as written in 5.3), write guard,
   JSON type and size, reply headers and no CORS, plain messages for database errors and the 500,
-  staff page guard and headers.
+  staff page guard and headers, missing pages and a missing sign-in redirected to `/?error=...` (the
+  API and photos keep their JSON 404).
 - `schema.test.ts`: migrations apply to an empty database; code format, lower-case emails, attempts
   1-10, note/reason length; foreign keys enforced (bonus with claims cannot be deleted); one approved
   claim per rider and bonus; status rule and evidence lock triggers; audit events with the actor;
@@ -1101,7 +1120,9 @@ not get the answer). Tests fail on page errors. Tests:
 16. admin: edit riders and scouters, new link, delete all.
 17. admin: rider page flags load and save.
 18. leader board: public table; a scorer gets the nav; hidden -> info message and no table; offline
-    keeps the last table.
+    keeps the last table. Landing page: a mistyped rider link and a missing staff page land on `/`
+    with the right message and no token in the address; the code is dropped from the address; an
+    unknown code shows the fixed generic text; the API keeps its JSON 404.
 19. files (no browser): no secrets committed (no private keys, no API tokens, no `sb_secret_`); pages
     load only same-origin scripts; no inline `on...=` handlers; rider page has the no-referrer meta;
     `_headers` has the CSP; `wrangler.jsonc` top level has no `ALLOW_DEV_LOGIN`; `check-config.mjs`

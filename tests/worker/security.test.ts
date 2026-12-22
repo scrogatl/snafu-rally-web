@@ -499,8 +499,8 @@ describe('staff', () => {
     const pages = ['activity', 'admin', 'bonuses', 'scorer', 'scout'];
     for (const p of pages) {
       const anon = await call(`/staff/${p}.html`, { host: 'app.snafurally.com' });
-      expect(anon.status, p).toBe(401);
-      expect(anon.headers.get('Content-Security-Policy')).toBe(PAGE_HEADERS['Content-Security-Policy']);
+      expect([anon.status, anon.headers.get('Location')], p).toEqual([302, '/?error=sign-in']);
+      expect(await anon.text(), p).toBe('');
       const res = await call(`/staff/${p}.html`, { as: STRANGER });
       expect(res.status, p).toBe(200);
       for (const [k, v] of Object.entries(PAGE_HEADERS)) expect(res.headers.get(k), `${p} ${k}`).toBe(v);

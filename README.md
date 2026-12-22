@@ -11,6 +11,7 @@ Cloudflare Access for staff sign-in.
 
 | Page | Who | What |
 |---|---|---|
+| `/` | Anyone | Landing page: what riders do, the leader board, links to the staff pages. A missing page or a page error comes back here with a message. |
 | `rider.html?t=<token>` | Rider | Bonus list, score, send a photo. No sign-in; the link is the key. |
 | `staff/scorer.html` | Scorer | Approve or deny claims (cards or a sortable table), compare with the reference photo, add claims and penalties, print a rider summary. |
 | `staff/activity.html` | Scorer | Claim feed, which riders have opened their link, staff last seen. |

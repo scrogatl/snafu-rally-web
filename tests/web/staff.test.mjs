@@ -186,10 +186,11 @@ test('staff pages: not-on-list messages; admin page refuses scorers; an expired 
   assert.deepEqual(await navLinks(scorer.page), ['Review', 'Activity', 'Leader board']);
   assert.equal(await scorer.page.locator('#settings').count(), 0);
 
-  // Signed out of the staff pages entirely: the Worker refuses the page itself
+  // Signed out of the staff pages entirely: the Worker sends the browser to the landing page
   const anon = await newPage();
-  const res = await anon.page.goto('/staff/scorer.html');
-  assert.equal(res.status(), 401);
+  await anon.page.goto('/staff/scorer.html');
+  await anon.page.locator('#error', { hasText: 'Please sign in to use the staff pages.' }).waitFor();
+  assert.equal(new URL(anon.page.url()).pathname, '/');
 
   // Access answers an expired sign-in with a redirect: the page says so and stops refreshing
   await riderClaim(TOKEN1, 'ABCD');

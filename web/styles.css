@@ -154,3 +154,31 @@ table.summary tr.denied td { color: var(--muted); }
   table.summary tr { break-inside: avoid; }
   .table-wrap { overflow: visible; }
 }
+/* Landing page (index.html). The picture is web/img/splash.jpg (756 x 1344, sky at the top). */
+.splash-hero {
+  min-height: 420px; height: 72svh; padding: 9svh 20px 0; text-align: center;
+  background: #e9a77f url("img/splash.jpg") center 70% / cover no-repeat;
+}
+.splash-title h1 {
+  margin: 0; font-size: clamp(2.8rem, 13vw, 5.5rem); font-weight: 800; line-height: 1;
+  letter-spacing: -0.01em; color: #1f2b40; text-shadow: 0 2px 18px rgba(255, 236, 200, 0.7);
+}
+.splash-title p {
+  margin: 12px 0 0; color: #3a3346; font-size: 0.85rem; font-weight: 600;
+  letter-spacing: 0.14em; text-transform: uppercase;
+}
+.splash-title .msg { max-width: 460px; margin: 20px auto 0; text-align: left; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.18); }
+main.splash { max-width: 560px; }
+.splash-button {
+  display: block; text-align: center; min-height: 52px; line-height: 52px; border-radius: 10px;
+  background: var(--accent); color: var(--accent-text); font-weight: 600; text-decoration: none;
+}
+.splash-links { display: flex; flex-direction: column; }
+.splash-links a { padding: 12px 4px; border-bottom: 1px solid var(--line); color: var(--accent); text-decoration: none; }
+.splash-links a:last-child { border-bottom: none; }
+/* Wide screens: the picture fills the left side, the cards sit on the right. */
+@media (min-width: 900px) {
+  .splash-page { display: grid; grid-template-columns: minmax(0, 1fr) minmax(420px, 560px); min-height: 100vh; }
+  .splash-hero { position: sticky; top: 0; height: 100vh; background-position: center 85%; }
+  main.splash { align-self: center; width: 100%; padding: 32px; }
+}

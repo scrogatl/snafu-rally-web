@@ -112,18 +112,50 @@ describe('replies', () => {
   });
 });
 
+const splash = (res: Response) => [res.status, res.headers.get('Location')];
+
 describe('staff pages', () => {
-  it('need a sign-in', async () => {
+  it('need a sign-in: a page read goes to the landing page, anything else is a plain 401', async () => {
     const res = await call('/staff/scorer.html', { host: 'app.snafurally.com' });
-    expect(res.status).toBe(401);
-    expect(await res.text()).toBe('Sign in required. Open this page again to sign in.');
+    expect(splash(res)).toEqual([302, '/?error=sign-in']);
+    expect(res.headers.get('Cache-Control')).toBe('no-store');
+    const post = await call('/staff/scorer.html', { host: 'app.snafurally.com', method: 'POST' });
+    expect(post.status).toBe(401);
+    expect(await post.text()).toBe('Sign in required. Open this page again to sign in.');
   });
 
   it('are served with the security headers once signed in', async () => {
-    const res = await call('/staff/no-such-page.html', { as: SCORER });
-    // The page files arrive in a later step; the guard and headers apply already.
+    const res = await call('/staff/scorer.html', { as: SCORER });
+    expect(res.status).toBe(200);
     expect(res.headers.get('Content-Security-Policy')).toMatch(/default-src 'self'/);
     expect(res.headers.get('Referrer-Policy')).toBe('no-referrer');
     expect(res.headers.get('Cache-Control')).toBe('no-store');
+  });
+
+  it('a staff page that does not exist goes to the landing page', async () => {
+    expect(splash(await call('/staff/no-such-page.html', { as: SCORER }))).toEqual([302, '/?error=not-found']);
+  });
+});
+
+describe('landing page and missing pages', () => {
+  it('/ serves the landing page', async () => {
+    const res = await call('/');
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain('<h1>Snafu Rally</h1>');
+  });
+
+  it('a page that does not exist goes to the landing page, without the path or its query', async () => {
+    for (const path of ['/no-such-page.html', '/rider?t=secret-token', '/staff']) {
+      const res = await call(path, { as: path === '/staff' ? SCORER : undefined });
+      expect(splash(res), path).toEqual([302, '/?error=not-found']);
+    }
+  });
+
+  it('the API and photos keep their JSON 404', async () => {
+    for (const path of ['/api/no-such-route', '/photos/nope', '/api', '/photos']) {
+      const res = await call(path);
+      expect(res.status, path).toBe(404);
+      expect(await res.json()).toEqual({ error: 'Not found.' });
+    }
   });
 });
