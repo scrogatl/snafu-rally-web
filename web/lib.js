@@ -1,17 +1,5 @@
-// Shared helpers for every page.
-import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
-import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
-
-export const configured = !SUPABASE_URL.includes('YOUR-PROJECT-REF') && !SUPABASE_ANON_KEY.startsWith('YOUR-');
-export const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-  auth: { persistSession: true, detectSessionInUrl: true },
-});
-export const BUCKET = 'claims';            // claim photos (private)
-export const REF_BUCKET = 'bonus-photos';  // bonus reference photos (public link, admins upload)
-export const SCOUT_BUCKET = 'scout-photos'; // scouter photos waiting for review (private)
-
-// Link to a bonus reference photo, or '' when the bonus has none
-export const refPhotoUrl = (path) => (path ? sb.storage.from(REF_BUCKET).getPublicUrl(path).data.publicUrl : '');
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Shared helpers for every page (SPEC 6.2). Pages call /api/... on their own host only.
 
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => (
@@ -23,14 +11,64 @@ export function fmtTime(v) {
   return d.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
 
-// Turn Supabase / network errors into a sentence a rider can act on
+// "never", "just now", "12 min ago", "2 h 5 min ago" (under 6 hours), else the time
+export function ago(v) {
+  if (!v) return 'never';
+  const min = Math.floor((Date.now() - new Date(v).getTime()) / 60000);
+  if (min < 1) return 'just now';
+  if (min < 60) return `${min} min ago`;
+  if (min < 360) return `${Math.floor(min / 60)} h ${min % 60} min ago`;
+  return fmtTime(v);
+}
+
+export const SIGNED_OUT = 'Your sign-in has expired. Reload the page to sign in again.';
+
+// Calls the API. Writes carry X-Rally: 1 (the server refuses writes without it). Throws an Error
+// whose message is the server's plain message, with .status and .hidden copied from the reply.
+export async function api(path, { method = 'GET', body, token, raw } = {}) {
+  const headers = {};
+  if (method !== 'GET') headers['X-Rally'] = '1';
+  if (token) headers['X-Rider-Token'] = token;
+  let payload;
+  if (raw) {
+    payload = raw;
+    headers['Content-Type'] = raw.type || 'application/octet-stream';
+  } else if (body !== undefined) {
+    payload = JSON.stringify(body);
+    headers['Content-Type'] = 'application/json';
+  }
+  const staffRoute = path.startsWith('/api/staff/');
+  const res = await fetch(path, { method, headers, body: payload, redirect: 'manual', credentials: 'same-origin' });
+  const signedOut = () => Object.assign(new Error(SIGNED_OUT), { signedOut: true, status: res.status });
+  // Cloudflare Access answers an expired sign-in with a redirect to its sign-in page.
+  if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)) {
+    if (staffRoute) throw signedOut();
+    throw Object.assign(new Error('The server could not be reached. Try again.'), { status: res.status });
+  }
+  let data = null;
+  try {
+    data = await res.json();
+  } catch (e) {
+    if (staffRoute) throw signedOut();
+    throw Object.assign(new Error(res.ok ? 'The server sent an odd reply. Try again.' : `Something went wrong (${res.status}). Try again.`), { status: res.status });
+  }
+  if (!res.ok) {
+    throw Object.assign(new Error(data?.error || `Something went wrong (${res.status}). Try again.`), {
+      status: res.status, hidden: !!data?.hidden,
+    });
+  }
+  return data;
+}
+
+// Turns network errors into a sentence a rider can act on
 export function errorText(err) {
   const msg = err?.message || String(err || 'Unknown error');
   if (/Failed to fetch|NetworkError|Load failed|network/i.test(msg)) {
-    return 'No signal or the server could not be reached. Your entry is kept - try again when you have coverage.';
+    return 'No signal or the server could not be reached. Try again when you have coverage.';
   }
   return msg;
 }
+export const isNetworkError = (err) => /Failed to fetch|NetworkError|Load failed|network/i.test(err?.message || '');
 
 export function showMessage(el, text, kind = 'info') {
   el.className = `msg ${kind}`;
@@ -38,16 +76,8 @@ export function showMessage(el, text, kind = 'info') {
   el.hidden = !text;
 }
 
-export function setupBanner() {
-  if (configured) return;
-  const div = document.createElement('div');
-  div.className = 'msg error';
-  div.textContent = 'Setup needed: open web/config.js and fill in SUPABASE_URL and SUPABASE_ANON_KEY.';
-  document.body.prepend(div);
-}
-
-// Shrink a photo on the phone before upload. Falls back to the original file
-// if this browser cannot decode it (some HEIC files on Android).
+// Shrinks a photo on the phone before upload. Falls back to the original file if this browser
+// cannot decode it (some HEIC files on Android).
 export async function shrinkImage(file, maxEdge = 1600, quality = 0.8) {
   try {
     const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
@@ -62,9 +92,20 @@ export async function shrinkImage(file, maxEdge = 1600, quality = 0.8) {
     return { blob, ext: 'jpg', type: 'image/jpeg', shrunk: true };
   } catch (e) {
     console.warn('Shrink skipped, uploading original:', e);
-    // Keep a plain extension only; the database accepts <id>.<1-5 letters or digits>
     const ext = (file.name.includes('.') ? file.name.split('.').pop() : '').toLowerCase();
-    return { blob: file, ext: /^[a-z0-9]{1,5}$/.test(ext) ? ext : 'jpg', type: file.type || 'image/jpeg', shrunk: false };
+    const type = file.type || 'image/jpeg';
+    const blob = file.type ? file : new Blob([file], { type });
+    return { blob, ext: /^[a-z0-9]{1,5}$/.test(ext) ? ext : 'jpg', type, shrunk: false };
+  }
+}
+
+// SHA-256 of a file's bytes as lower-case hex, or null if this browser cannot do it
+export async function sha256Hex(file) {
+  try {
+    const buf = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+    return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  } catch (e) {
+    return null;
   }
 }
 
@@ -73,60 +114,58 @@ export const newId = () => (crypto.randomUUID ? crypto.randomUUID()
   : '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, (c) =>
       (c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (c / 4)))).toString(16)));
 
-// Staff login helpers. role: 'admin' (scorer + admin pages), 'scorer' (review only) or null.
-// isScouter: on the scouter list (scout page); independent of the scorer role.
-export async function currentScorer() {
-  const { data: { session } } = await sb.auth.getSession();
-  if (!session) return { session: null, role: null, isScorer: false, isAdmin: false, isScouter: false };
-  const [r, s] = await Promise.all([sb.rpc('staff_role'), sb.rpc('is_scouter')]);
-  if (r.error) throw r.error;
-  const role = r.data || null;
-  // A failed is_scouter call (say, the site deployed before the database was updated) only means
-  // "not a scouter", so the scorer and admin pages keep working
-  return { session, role, isScorer: !!role, isAdmin: role === 'admin', isScouter: !s.error && s.data === true };
+// Who is signed in. Staff sign in through Cloudflare Access (or the local dev sign-in).
+// role: 'admin', 'scorer' or null; isScouter is separate (someone can be both).
+export async function currentStaff() {
+  const none = { email: null, role: null, isScorer: false, isAdmin: false, isScouter: false, scouterName: null };
+  try {
+    const me = await api('/api/staff/me');
+    return {
+      email: me.email, role: me.role, isScorer: !!me.role, isAdmin: me.role === 'admin',
+      isScouter: !!me.is_scouter, scouterName: me.scouter_name,
+    };
+  } catch (e) {
+    // Outside /staff/ there is no sign-in page in front, so "not signed in" is normal there.
+    if (e.signedOut || e.status === 401) {
+      if (!location.pathname.startsWith('/staff/')) return none;
+      if (e.status === 401) throw Object.assign(new Error('Sign in required. Reload the page to sign in.'), { signedOut: true });
+    }
+    throw e;
+  }
 }
 
-export function renderLogin(container, onDone, title = 'Scorer sign in') {
-  container.innerHTML = `
-    <div class="card">
-      <h2>${esc(title)}</h2>
-      <p>Enter your email. We will send you a sign-in link.</p>
-      <form id="login-form" class="stack">
-        <input type="email" id="login-email" required placeholder="you@example.com" autocomplete="email">
-        <button type="submit">Email me a link</button>
-      </form>
-      <div id="login-msg" class="msg" hidden></div>
-    </div>`;
-  $('#login-form', container).addEventListener('submit', async (ev) => {
-    ev.preventDefault();
-    const email = $('#login-email', container).value.trim().toLowerCase();
-    const msg = $('#login-msg', container);
-    showMessage(msg, 'Sending...');
-    const redirect = location.href.split('#')[0];
-    const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: redirect } });
-    if (error) showMessage(msg, errorText(error), 'error');
-    else showMessage(msg, `Check ${email} for the sign-in link. Open it on this device.`, 'ok');
-  });
-  sb.auth.onAuthStateChange((event) => { if (event === 'SIGNED_IN') onDone?.(); });
+// The "not on the list" card
+export function notOnList(container, text) {
+  container.insertAdjacentHTML('beforeend', `<div class="msg error">${esc(text)}</div>`);
 }
 
-// Links for the signed-in person (who = currentScorer()): Admin and Bonuses only for admins, Scout for scouters.
-// Someone who is only a scouter does not get the rider leader board link: their board is on the scout page.
+export const isLocalDev = () => ['localhost', '127.0.0.1'].includes(location.hostname);
+
+// Links for the signed-in person: Admin and Bonuses only for admins, Scout for scouters. Someone
+// who is only a scouter gets no rider leader board link (their board is on the scout page).
 export function navBar(active, who = {}) {
   const scouterOnly = who.isScouter && !who.isScorer;
   const links = [
-    ...(who.isScorer ? [['scorer.html', 'Review'], ['activity.html', 'Activity']] : []),
-    ...(who.isScouter ? [['scout.html', 'Scout']] : []),
-    ...(who.isAdmin ? [['admin.html', 'Admin'], ['bonuses.html', 'Bonuses']] : []),
-    ...(scouterOnly ? [] : [['leaderboard.html', 'Leader board']])];
+    ...(who.isScorer ? [['/staff/scorer.html', 'Review'], ['/staff/activity.html', 'Activity']] : []),
+    ...(who.isScouter ? [['/staff/scout.html', 'Scout']] : []),
+    ...(who.isAdmin ? [['/staff/admin.html', 'Admin'], ['/staff/bonuses.html', 'Bonuses']] : []),
+    ...(scouterOnly ? [] : [['/leaderboard.html', 'Leader board']])];
+  const out = !who.email ? ''
+    : isLocalDev() ? '<button type="button" class="link" id="sign-out">Sign out</button>'
+    : '<a href="/cdn-cgi/access/logout" id="sign-out">Sign out</a>';
   return `<nav class="nav">${links.map(([href, label]) =>
-    `<a href="${href}" class="${active === href ? 'active' : ''}">${label}</a>`).join('')}
-    ${who.session ? '<button type="button" class="link" id="sign-out">Sign out</button>' : ''}</nav>`;
+    `<a href="${href}" class="${href.endsWith('/' + active) ? 'active' : ''}">${label}</a>`).join('')}${out}</nav>`;
 }
 
+// Local dev only: the Sign out button clears the dev sign-in cookie.
 export function wireSignOut() {
   const b = document.getElementById('sign-out');
-  if (b) b.addEventListener('click', async () => { await sb.auth.signOut(); location.reload(); });
+  if (b && b.tagName === 'BUTTON') {
+    b.addEventListener('click', async () => {
+      await api('/api/dev/login', { method: 'POST', body: { email: '' } }).catch(() => {});
+      location.href = '/index.html';
+    });
+  }
 }
 
 // Read / write a small remembered choice; storage can be blocked (private mode), so never throw
@@ -135,6 +174,20 @@ export function remember(key, fallback) {
 }
 export function keep(key, value) {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* ignore */ }
+}
+
+// A list that folds away: <details class="fold" data-fold="<store key>"><summary><span class="fold-count">
+// </span></summary>...</details>. Open or closed is remembered per list; open the first time.
+// count(shown, total, one, many) writes "40 riders" or "3 of 40 bonuses" in the summary.
+export function foldList(details) {
+  details.open = remember(details.dataset.fold, true) !== false;
+  details.addEventListener('toggle', () => keep(details.dataset.fold, details.open));
+  return {
+    count(shown, total, one, many) {
+      const noun = total === 1 ? one : many;
+      details.querySelector('.fold-count').textContent = shown === total ? `${total} ${noun}` : `${shown} of ${total} ${noun}`;
+    },
+  };
 }
 
 // Sortable table. Click a header to sort; click again to reverse. The choice is remembered.

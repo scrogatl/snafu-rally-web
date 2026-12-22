@@ -1,4 +1,9 @@
 node_modules/
+.wrangler/
 tmp/
+backups/
+test-results/
+.dev.vars
 .DS_Store
-supabase/snippets/
+deploy.env
+wrangler.deploy.jsonc

@@ -1,132 +1,200 @@
 # snafu-rally-web
 
-[![Netlify Status](https://api.netlify.com/api/v1/badges/be69d0b6-7a86-4982-a157-ea7133c52d63/deploy-status)](https://app.netlify.com/projects/snafu-rally/deploys)
+Bonus claims and scoring for the SNAFU rally. Riders send photos from a personal link on their
+phone, scorers approve or deny them in a browser, and the server enforces the rules and works out
+the leader board. It runs on Cloudflare: one Worker, a D1 database, an R2 photo bucket, and
+Cloudflare Access for staff sign-in.
 
-Bonus claims and scoring for the SNAFU rally. Riders submit photos from a personal link on their
-phone, scorers approve or deny in a browser, and the database enforces the rules and calculates
-the leader board.
-
-**Status: test build.** No location checks, offline queue or QR printing yet.
-Full design and rules: [SPEC.md](SPEC.md).
-Running a rally (for admins): [docs/admin-guide.md](docs/admin-guide.md).
+- Running a rally (for admins): [docs/admin-guide.md](docs/admin-guide.md)
+- Full design and rules: [SPEC.md](SPEC.md)
+- Notes for later: [TODO.md](TODO.md)
 
 | Page | Who | What |
 |---|---|---|
-| `rider.html?t=<token>` | Rider | Bonus list, score, photo submit. No login; the link is the key. |
-| `scorer.html` | Scorer | Approve / deny / revert claims as photo cards or a sortable table; open a claim to compare it with the bonus reference photo; add a claim for a rider; print a rider summary to hand to the rider. |
-| `activity.html` | Scorer | What is happening now: claim feed, which riders have opened their link, scorer sign-ins. |
-| `admin.html` | Admin | Event settings, rider CSV import, edit riders, rider links, scouters, delete all. |
-| `bonuses.html` | Admin | Review scouter reference photos; edit bonuses (with reference photo) and combos; bonus and combo CSV import; download reference photos (one, or all as a zip) named by bonus code, e.g. `abcd.jpg`. |
-| `scout.html` | Scouter | Before the rally: see which bonuses still need a reference photo and send one; scouter leader board (approved photos per scouter). |
-| `leaderboard.html` | Anyone | Live ranking. |
+| `/` | Anyone | Landing page: what riders do, the leader board, links to the staff pages. A missing page or a page error comes back here with a message. |
+| `rider.html?t=<token>` | Rider | Bonus list, score, send a photo. No sign-in; the link is the key. |
+| `staff/scorer.html` | Scorer | Approve or deny claims (cards or a sortable table), compare with the reference photo, add claims and penalties, print a rider summary. |
+| `staff/activity.html` | Scorer | Claim feed, which riders have opened their link, staff last seen. |
+| `staff/admin.html` | Admin | Event settings, rider CSV import, riders and their links, scouters, delete all. |
+| `staff/bonuses.html` | Admin | Review scouter photos; bonuses, combos and reference photos; bonus and combo import; download reference photos (one, or all as a zip). |
+| `staff/scout.html` | Scouter | Before the rally: bonuses that still need a reference photo; send one; scouter leader board. |
+| `leaderboard.html` | Anyone | Live ranking (can be hidden until results are announced). |
 
-## Setup (about 15 minutes)
+There are no secrets in this app. The Worker reaches the database and bucket through bindings, and
+staff sign-in tokens are checked against Cloudflare's public keys. The production database id,
+Access team domain and AUD tag only name things, but they are still kept out of this public repo:
+`wrangler.jsonc` holds `REPLACE-WITH` placeholders, and the real values live in `deploy.env` on your
+computer (or in Workers Builds variables), which is never committed.
 
-You need a free [Supabase](https://supabase.com) account and a free [Netlify](https://netlify.com)
-account connected to this GitHub repo.
+## Setup (once, about 30 minutes)
 
-**1. Database (Supabase)**
+You need a Cloudflare account, a domain on Cloudflare (bought through Cloudflare Registrar, or with
+its DNS moved to Cloudflare), Node 20 or later, and this repository on your computer. The examples
+use the host name `app.snafurally.com`; use your own.
 
-1. Create a new Supabase project.
-2. SQL Editor -> New query -> paste all of `supabase/schema.sql` -> **Run**.
-3. Add each scorer email (lower case). `true` makes that person an admin too (admin page);
-   scorers who only review claims get `false`:
-   ```sql
-   insert into scorers (email, is_admin) values ('you@example.com', true);
-   insert into scorers (email, is_admin) values ('helper@example.com', false);
-   ```
-4. Project Settings -> API: copy the **Project URL** and the **anon public** key.
-5. Deploy the photo viewer for riders (Supabase Edge Function), from this repo folder:
-   ```
-   npx supabase login
-   npx supabase functions deploy rider-photo --no-verify-jwt --project-ref <project ref>
-   ```
-   The project ref is the `xxxx` in `https://xxxx.supabase.co`. Without this, everything works
-   except the rider's **Show photo** button.
+**1. Install and sign in**
+```bash
+npm install
+```
+```bash
+npx wrangler login
+```
 
-**2. Website (Netlify)**
+**2. Database and photo bucket**
+```bash
+npx wrangler d1 create snafu-rally
+```
+```bash
+npx wrangler r2 bucket create snafu-rally-photos
+```
+If Wrangler asks whether to add the new database or bucket to `wrangler.jsonc`, answer **No**: it
+would add a second entry with the wrong binding name. Keep the database id that the first command
+prints for step 4.
 
-1. Add new site -> Import from GitHub -> pick this repo. Leave the build settings as they are
-   (`netlify.toml` handles them).
-2. Site configuration -> Environment variables: add `SUPABASE_URL` and `SUPABASE_ANON_KEY`
-   with the values from step 1.4.
-3. Deploys -> Trigger deploy. Note the site address, e.g. `https://your-rally.netlify.app`.
+**3. Staff sign-in (Cloudflare Access)**
 
-**3. Sign-in links (Supabase)**
+In the Cloudflare dashboard, open **Zero Trust** (the free plan covers up to 50 people).
+1. Pick a team name when Zero Trust first asks. Your team domain is then
+   `<team>.cloudflareaccess.com`. To see it later: Settings -> Team name and domain.
+2. Integrations -> Identity providers -> Add new identity provider -> **One-time PIN** (Cloudflare
+   emails a code; no mail server of ours). New accounts no longer get One-time PIN by default, so
+   add it. Add **Google** the same way if you like; it first needs an OAuth client in Google Cloud
+   with redirect URI `https://<team>.cloudflareaccess.com/cdn-cgi/access/callback`.
+3. Access controls -> Policies -> Add a policy. Name `SNAFU staff`, Action **Allow**, rule Include
+   **Everyone**. Anyone can then sign in with their email, but the app gives them nothing unless
+   they are on the scorer or scouter list, so adding a scouter on the admin page is all it takes.
+   (Cloudflare warns about Allow + Everyone; here it is on purpose. To lock it down further, Include
+   **Emails** with a list instead; then every new staff email must be added there as well.)
+4. Access controls -> Applications -> Create new application -> **Self-hosted and private** -> Add
+   public hostname. Name `SNAFU staff`, two destinations: pick the domain and type the path after
+   it, `app.snafurally.com/staff` and `app.snafurally.com/api/staff`. Session Duration 1 week. Under
+   Access policies pick the `SNAFU staff` policy from step 3. Create.
+5. Access controls -> Applications -> Edit on `SNAFU staff` -> Additional settings: copy the
+   **Application Audience (AUD) Tag**.
 
-Authentication -> URL Configuration:
-- Site URL: your Netlify address
-- Redirect URLs: add `https://your-rally.netlify.app/**`
+**4. Fill in `deploy.env`.** Create a file named `deploy.env` in the repository folder (it is in
+`.gitignore`, so it is never committed) with your three values:
+```
+RALLY_D1_DATABASE_ID=<the database id from step 2>
+RALLY_ACCESS_TEAM_DOMAIN=<team>.cloudflareaccess.com
+RALLY_ACCESS_AUD=<the AUD tag from step 3>
+```
+`wrangler.jsonc` itself keeps its `REPLACE-WITH` placeholders; do not put the values there. The host
+name is in `wrangler.jsonc` (`routes[0].pattern`, for example `app.snafurally.com`); change it there
+if yours is different.
 
-**4. Load the rally**
+Check it:
+```bash
+npm run check
+```
+It fills the placeholders from `deploy.env` into `wrangler.deploy.jsonc` (also never committed) and
+says `Config looks ready to deploy.`, or names the value that is missing or looks wrong.
 
-1. Open `https://your-rally.netlify.app/admin.html` and sign in with your scorer email.
-2. From Google Sheets, export each tab with File -> Download -> CSV.
-3. Import **Riders** on the admin page, then **Bonuses** and **Combos** on the Bonuses page (Import tab).
-   The existing sheet headers work as is
-   (`Rider Number, Name, Email` / `Bonus ID, POINTS` / `Combo ID, Member Bonus ID`).
-   Not ready yet? Use the files in `samples/`.
-4. **Download links as CSV** and send each rider their link.
-5. Optional: add **Scouters** on the admin page. They open `scout.html`, sign in with their email, and send a
-   photo for each bonus that still needs one. Approve the best one on the Bonuses page.
+**5. Deploy**
+```bash
+npm run deploy
+```
+This runs the check, applies any new database migrations and deploys the Worker, all with
+`wrangler.deploy.jsonc`. Running it again is harmless: migrations already applied are skipped.
 
-**5. Try it:** open a rider link on your phone, submit a bonus, approve it in `scorer.html`,
-and check `leaderboard.html`.
+**6. Add the first admin.** The first admin is added with SQL (nobody can make themselves a scorer
+from the pages). After that, admins add more scorers and admins on the admin page. Use a lower case
+email; `1` makes an admin:
+```bash
+npx wrangler d1 execute snafu-rally --remote -c wrangler.deploy.jsonc --command "insert into scorers (email, is_admin) values ('you@example.com', 1)"
+```
+Every Wrangler command on the real database needs `-c wrangler.deploy.jsonc` (run `npm run check`
+first if the file is missing): `wrangler.jsonc` only has the placeholder id.
+The D1 console in the Cloudflare dashboard works too. The same command is the way back in if every
+admin is ever lost (the app refuses to remove the last admin, but SQL can still change anything).
 
-Every push to `main` redeploys the site. The database does not update itself: after a change to
-`supabase/schema.sql`, paste it into the SQL Editor and run it again (safe to re-run).
+**Deploying from GitHub instead (Workers Builds).** In the Cloudflare dashboard, connect the Worker
+to the GitHub repo, set the deploy command to `npm run deploy`, and add the three `RALLY_...` values
+as build variables in the Worker's build settings. Build only from `main`: preview
+builds would share the production database and bucket.
 
-## Good to know
+**7. Try it.** Open `https://app.snafurally.com/staff/admin.html`, sign in with your email, and follow
+the [admin guide](docs/admin-guide.md): import the files in `samples/`, open a rider link on your phone,
+send a bonus, approve it on the Review page and look at the leader board.
 
-- **The anon key is public by design.** The database only lets it use rider links, upload into
-  that rider's folder and read the leader board.
-- **Rider links are secrets.** Admin -> **New link** cancels a lost or shared one.
-- **Scorers and admins.** Every scorer reviews claims; only admins open the admin page. Change
-  someone with `update scorers set is_admin = true where email = '...'` in the SQL Editor. When you
-  re-run `schema.sql` on a project made before admins existed, the scorers already there become admins.
-- **Reference photos are public links.** Scouters send them (approved on the Bonuses page), or admins add
-  one per bonus (Bonuses -> Edit). Riders
-  see it on the bonus page and scorers next to the rider's photo. The file names are random and only
-  admins can list them, but anyone given a photo's link can open it.
-- **Scouter photos stay private until approved.** They go to a private bucket that only admins and the
-  scouter who sent them can see. Approving copies the photo into the public reference photos. Scouters
-  see only the scout page: no riders, claims or other scouters' photos.
-- **Hiding results from riders.** Admin -> Event -> "Rider page shows" can turn off the score and the
-  approved / denied results (riders then see every bonus they sent as "Received"). Turning off the
-  score also hides the public leader board; signed-in scorers still see it.
-- **Riders see deny reasons** (unless hidden). A rider opening a bonus sees each of their submissions, the photo
-  (on tap) and the scorer's reason. Write reasons for the rider.
-- **Start over:** Admin -> Testing reset (claims only), or run `supabase/reset.sql` then
-  `supabase/schema.sql` (everything).
-- **Free plans:** Supabase pauses after a week idle (resume from the dashboard, data is kept) and
-  holds about 3,000 photos. Its built-in sign-in email has a low hourly limit; add SMTP under
-  Authentication if you hit it. Consider Supabase Pro for the event month.
+**Optional: deploy from GitHub.** Workers & Pages -> the `snafu-rally` Worker -> Settings -> Builds ->
+connect this repository, production branch `main`, deploy command `npm run deploy`. **Turn off builds
+for other branches**: a preview build would use the production database and bucket.
+
+## Cost
+
+| When | Plan | Cost |
+|---|---|---|
+| Between rallies | Workers Free | $0. Nothing pauses or needs setting up again. |
+| Rally month | Workers Paid | $5 for the month. No daily limits (a free account that hits one stops working until midnight UTC), and a 30-day database restore window instead of 7. |
+| Domain | Cloudflare Registrar | about $10 a year |
+| Staff sign-in | Zero Trust Free | $0 for up to 50 people |
+
+Switch plans under Workers & Pages -> Plans. R2's free storage (10 GB) holds many rallies of photos.
+
+## Backups
+
+- **Restore to a past minute:** D1 keeps 7 days of history (30 on Workers Paid):
+  `npx wrangler d1 time-travel restore snafu-rally -c wrangler.deploy.jsonc --timestamp=<ISO time>`
+- **Keep a copy after a rally:** `npm run export` saves the whole database as
+  `backups/snafu-rally-<date and time>.sql` (the `backups/` folder is not committed).
+- Photos stay in the R2 bucket until someone deletes them. The Bonuses page downloads all reference
+  photos as a zip.
+
+## Changing the database
+
+The schema is in `migrations/`. Never edit a migration that has been applied; add the next numbered
+file (`0002_...sql`) instead. `npm run deploy` applies new ones to production, and `npm run dev`
+applies them locally.
 
 ## Development
 
-Needs Node 20+.
-
-```
+```bash
 npm install
-npm run test:setup   # one time: Chromium for the browser tests
-npm test             # database rules (PGlite) + pages (headless Chromium) + security tests
-npm run test:security  # security tests only
-npm run serve        # pages at http://localhost:8080
 ```
-
-`web/config.js` points at local Supabase. To run against it (needs Docker):
-
+```bash
+npm run test:setup
 ```
-npx supabase start
-docker exec -i supabase_db_snafu-rally-web psql -U postgres -q < supabase/schema.sql
-docker exec supabase_db_snafu-rally-web psql -U postgres -c "insert into scorers (email, is_admin) values ('you@example.com', true)"
-npm run serve
+```bash
+npm run dev
 ```
+`npm run test:setup` installs Chromium for the browser tests (once). `npm run dev` serves the app at
+http://localhost:8787 with a local database and bucket in `.wrangler/`. Load test data (an admin
+`admin@example.com`, a scorer, a scouter, two riders and a few bonuses):
+```bash
+npx wrangler d1 execute snafu-rally --local --env dev --file tests/seed.sql
+```
+Staff pages need a sign-in: on `localhost` the home page shows a **Dev sign-in** box. Type a staff
+email from the seed (for example `admin@example.com`). Dev sign-in works only on `localhost` and only
+with the `env.dev` config; `npm run check` refuses to deploy with it turned on.
 
-Open http://localhost:8080/admin.html (use `localhost`, not `127.0.0.1`). Sign-in emails land in
-Mailpit at http://127.0.0.1:54324; Studio is at http://127.0.0.1:54323.
-To use a hosted project locally instead, put its values in `web/config.js` and do not commit them.
+Rider links from the seed: `http://localhost:8787/rider.html?t=11111111-1111-4111-8111-111111111111`
+(rider 1) and the same with `2222...` (rider 2).
+
+Tests:
+```bash
+npm run test:quick
+```
+```bash
+npm test
+```
+- `npm run test:quick` (about 1.5 minutes): the Worker tests, the file checks and the six browser
+  tests named `smoke: ...` (landing page, rider send, a failed send sent again, scorer approve, staff
+  sign-in, hostile text). Use it while working.
+- `npm test` (about 4 minutes): everything below. Run it before a commit or a deploy.
+- `npm run test:worker`: database, routes and security tests against the real Worker (seconds).
+  The security tests compare the route table with SPEC 5.3 and call every route as every kind of
+  caller.
+- `npm run test:files`: file checks with no server (under a second): no secrets, licence lines,
+  same-origin scripts only, the CSP, the config placeholders.
+- `npm run test:web`: browser tests in Chromium against `wrangler dev` on port 8788, with their own
+  local state in `tmp/` (a few minutes). They include poor signal (sending offline, lost replies),
+  double sends, every staff page and hostile text on every page.
+
+A new route goes in `worker/routes.ts` and in the table in SPEC 5.3; the security tests fail until
+both match.
 
 ## License
 
-GNU General Public License v3.0 or later. See [LICENSE](LICENSE).
+GNU General Public License v3.0 or later. See [LICENSE](LICENSE). Every source file starts with
+`SPDX-License-Identifier: GPL-3.0-or-later`. PapaParse in `web/vendor/` keeps its own MIT license.

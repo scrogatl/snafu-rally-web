@@ -1,23 +1,53 @@
 <!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Rally Scoring</title>
+  <title>SNAFU Rally</title>
   <link rel="stylesheet" href="styles.css">
 </head>
-<body>
-<main>
-  <h1>Rally scoring</h1>
-  <div class="card stack">
-    <p><strong>Riders:</strong> use the personal link the rally staff sent you.</p>
-    <a href="leaderboard.html">Leader board</a>
-    <a href="scorer.html">Scorer review</a>
-    <a href="activity.html">Activity</a>
-    <a href="admin.html">Admin</a>
-    <a href="bonuses.html">Bonuses (admins)</a>
-    <a href="scout.html">Scouting (reference photos)</a>
+<body class="splash-page">
+<header class="splash-hero">
+  <div class="splash-title">
+    <h1>SNAFU Rally</h1>
+    <p>Bonus claims and scoring</p>
+    <!-- Filled in by index.js from ?error=<code> (the Worker sends missing pages and errors here). -->
+    <div id="error" class="msg error" role="alert" hidden></div>
+  </div>
+</header>
+<main class="splash">
+
+  <section class="card stack">
+    <h2>Riders</h2>
+    <p>Open the personal link the rally staff sent you. It shows your bonuses and is where you send
+      your photos. Lost it? Ask the rally staff to send it again.</p>
+    <a class="splash-button" href="leaderboard.html">Leader board</a>
+  </section>
+
+  <section class="card stack">
+    <h2>Rally staff</h2>
+    <p class="muted">Sign in with your email when asked.</p>
+    <nav class="splash-links" aria-label="Staff pages">
+      <a href="staff/scorer.html">Scorer review</a>
+      <a href="staff/activity.html">Activity</a>
+      <a href="staff/admin.html">Admin</a>
+      <a href="staff/bonuses.html">Bonuses (admins)</a>
+      <a href="staff/scout.html">Scouting (reference photos)</a>
+    </nav>
+  </section>
+
+  <!-- Local development only: stands in for Cloudflare Access (SPEC 7.5). -->
+  <div class="card dev-box stack" id="dev" hidden>
+    <h2>Dev sign-in</h2>
+    <p class="muted">Only on localhost. Signs you in as any email for the staff pages.</p>
+    <form id="dev-form" class="row">
+      <input type="email" id="dev-email" class="grow" placeholder="you@example.com" autocomplete="email">
+      <button type="submit">Sign in</button>
+    </form>
+    <div id="dev-msg" class="msg" hidden></div>
   </div>
 </main>
+<script type="module" src="index.js"></script>
 </body>
 </html>
