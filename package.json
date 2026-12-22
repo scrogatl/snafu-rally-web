@@ -8,9 +8,9 @@
     "test": "npm run test:worker && npm run test:web",
     "test:worker": "vitest run",
     "test:web": "node --test --test-concurrency=1 tests/web/*.test.mjs",
-    "check": "node scripts/check-config.mjs",
-    "deploy": "node scripts/check-config.mjs && wrangler d1 migrations apply snafu-rally --remote && wrangler deploy",
-    "export": "node scripts/export.mjs"
+    "check": "node --env-file-if-exists=deploy.env scripts/deploy-config.mjs && node scripts/check-config.mjs wrangler.deploy.jsonc",
+    "deploy": "npm run check && wrangler d1 migrations apply snafu-rally --remote -c wrangler.deploy.jsonc && wrangler deploy -c wrangler.deploy.jsonc",
+    "export": "npm run check && node scripts/export.mjs"
   },
   "author": "",
   "license": "GPL-3.0-or-later",

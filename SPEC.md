@@ -67,9 +67,9 @@ Pin exact versions in `package-lock.json`. No supabase-js, no Netlify, no CDN sc
   "test": "npm run test:worker && npm run test:web",
   "test:worker": "vitest run",
   "test:web": "node --test --test-concurrency=1 tests/web/*.test.mjs",
-  "check": "node scripts/check-config.mjs",
-  "deploy": "node scripts/check-config.mjs && wrangler d1 migrations apply snafu-rally --remote && wrangler deploy",
-  "export": "node scripts/export.mjs"
+  "check": "node --env-file-if-exists=deploy.env scripts/deploy-config.mjs && node scripts/check-config.mjs wrangler.deploy.jsonc",
+  "deploy": "npm run check && wrangler d1 migrations apply snafu-rally --remote -c wrangler.deploy.jsonc && wrangler deploy -c wrangler.deploy.jsonc",
+  "export": "npm run check && node scripts/export.mjs"
 }
 ```
 `"type": "module"`, `"private": true`, `"license": "GPL-3.0-or-later"`. Description:
@@ -82,7 +82,8 @@ License: GPL-3.0-or-later (same as the original `snafu-rally-scoring` repo).
 ## 3. File layout
 
 ```
-.gitignore                 node_modules/, .wrangler/, tmp/, backups/, test-results/, .dev.vars, .DS_Store
+.gitignore                 node_modules/, .wrangler/, tmp/, backups/, test-results/, .dev.vars, .DS_Store,
+                           deploy.env, wrangler.deploy.jsonc
 CLAUDE.md                  short agent notes (context, decisions, commands)
 LICENSE                    GPL v3
 README.md                  setup guide (Cloudflare account, domain, D1, R2, Access, deploy)
@@ -91,7 +92,8 @@ SPEC.md                    this file
 package.json
 tsconfig.json
 vitest.config.ts           vitest-plugin config (env.dev); test key pair for Access tokens (8.1)
-wrangler.jsonc             Worker, assets, D1, R2, vars, env.dev (section 7.1)
+wrangler.jsonc             Worker, assets, D1, R2, vars, env.dev (section 7.1); placeholders for the ids
+deploy.env                 not committed: the production ids for deploy-config.mjs (section 7.4)
 migrations/0001_initial.sql  the whole database (section 4); later changes are new numbered files
 worker/index.ts            fetch handler: security checks, staff page guard, router, error replies
 worker/env.ts              the Env type (bindings and vars)
@@ -107,6 +109,7 @@ worker/public.ts           leader board
 worker/scorer.ts           claims list/decide/add, rider summary, activity, staff leader board
 worker/admin.ts            settings, riders, bonuses, combos, imports, deletes, bonus photos
 worker/scout.ts            scouter session/submit/leader board, candidate review (section 12)
+scripts/deploy-config.mjs  fills the placeholders from deploy.env or build variables (section 7.4)
 scripts/check-config.mjs   refuses to deploy with placeholders or dev sign-in on (section 7.4)
 scripts/export.mjs         D1 export to backups/ after a rally (section 7.6)
 samples/rider-master.csv   Rider Number,Name,Email
@@ -925,15 +928,18 @@ page, dimmed), `.review-group` / `.review-item` (bonuses page review queue).
   }
 }
 ```
-None of these values are secrets (the database id, team domain and AUD tag only name things), so
-the filled-in file is committed. There are no secrets in this app at all: the Worker reaches D1 and
+None of these values are secrets (the database id, team domain and AUD tag only name things), but
+the repo is public, so the committed file keeps the three `REPLACE-WITH` placeholders.
+`scripts/deploy-config.mjs` fills them in at deploy time (7.4). There are no secrets in this app at
+all: the Worker reaches D1 and
 R2 through bindings, and Access tokens are checked against Cloudflare's public keys.
 
 ### 7.2 One-time setup (README walks through it)
 1. Cloudflare account. A domain on Cloudflare (Cloudflare Registrar, or move the domain's DNS there);
    the rally uses a host name on it: `app.snafurally.com`. Path rules in Access need it.
-2. `npx wrangler login`; `npx wrangler d1 create snafu-rally` (put the id in `wrangler.jsonc`);
-   `npx wrangler r2 bucket create snafu-rally-photos`.
+2. `npx wrangler login`; `npx wrangler d1 create snafu-rally`;
+   `npx wrangler r2 bucket create snafu-rally-photos` (answer No when Wrangler offers to add them to
+   `wrangler.jsonc`: it adds a second entry with another binding name).
 3. Zero Trust: pick a team name (gives `<team>.cloudflareaccess.com`). Integrations -> Identity
    providers: add **One-time PIN** (Cloudflare emails a code; no mail server of ours) and, if
    wanted, **Google**.
@@ -944,10 +950,11 @@ R2 through bindings, and Access tokens are checked against Cloudflare's public k
    `scouters`, so adding a scouter on the admin page is all it takes. The free plan allows 50 users;
    a stranger who signs in uses a seat but gets nothing. To lock it down further, Include a list of
    emails instead (then each new staff email must be added there too).
-5. Copy the application's AUD tag (Edit -> Additional settings) and the team domain into `wrangler.jsonc` vars; set the route
+5. Put the database id, the application's AUD tag (Edit -> Additional settings) and the team domain
+   in `deploy.env` (7.4), not in `wrangler.jsonc`; set the route
    pattern to the host name.
 6. `npm run deploy`. Then add the first admin:
-   `npx wrangler d1 execute snafu-rally --remote --command "insert into scorers (email, is_admin) values ('you@example.com', 1)"`.
+   `npx wrangler d1 execute snafu-rally --remote -c wrangler.deploy.jsonc --command "insert into scorers (email, is_admin) values ('you@example.com', 1)"`.
    More scorers are added on the admin page (Scorers card), or the same way (`0` for review only).
 7. Optional automatic deploys: Workers & Pages -> the Worker -> Settings -> Builds -> connect the GitHub
    repo, production branch `main`, deploy command `npm run deploy`. **Turn off builds for other
@@ -963,12 +970,24 @@ R2 through bindings, and Access tokens are checked against Cloudflare's public k
 
 R2 free storage (10 GB) holds many rallies of 1600 px photos; reading photos costs nothing.
 
-### 7.4 `scripts/check-config.mjs` (no dependencies; run by `npm run deploy`)
-Reads `wrangler.jsonc` (comments stripped). Exit 1 with a plain message naming the field when:
+### 7.4 `scripts/deploy-config.mjs` and `scripts/check-config.mjs` (no dependencies)
+`npm run check` (and so `npm run deploy` and `npm run export`) first runs `deploy-config.mjs` with
+`node --env-file-if-exists=deploy.env`. It replaces, as text so comments stay, the placeholders in
+`wrangler.jsonc` with environment variables and writes `wrangler.deploy.jsonc`:
+`REPLACE-WITH-DATABASE-ID` <- `RALLY_D1_DATABASE_ID` (a UUID), `REPLACE-WITH-TEAM.cloudflareaccess.com`
+<- `RALLY_ACCESS_TEAM_DOMAIN` (`<team>.cloudflareaccess.com`), `REPLACE-WITH-ACCESS-AUD` <-
+`RALLY_ACCESS_AUD` (64 hex characters). A missing or odd-looking value stops it with a message naming
+the variable. Locally the values are in `deploy.env`; on Workers Builds they are build variables.
+`deploy.env` and `wrangler.deploy.jsonc` are in `.gitignore`. Every remote Wrangler command uses
+`-c wrangler.deploy.jsonc`.
+
+`check-config.mjs` then reads `wrangler.deploy.jsonc` (comments stripped). Exit 1 with a plain
+message naming the field when:
 any top-level value still contains `REPLACE-WITH`; there is no route, or the route pattern contains
 `example.com`; the top-level `vars` has `ALLOW_DEV_LOGIN` or `ACCESS_JWKS` at all; `workers_dev` or
 `preview_urls` is not `false`; `env.dev` uses the production bucket name. Usage
-`node scripts/check-config.mjs [path]` (default `wrangler.jsonc`), so tests can check other files. Prints
+`node scripts/check-config.mjs [path]` (default `wrangler.jsonc`, which fails on purpose: it keeps the
+placeholders), so tests can check other files. Prints
 `Config looks ready to deploy.` otherwise.
 
 ### 7.5 Local development
@@ -981,8 +1000,8 @@ route table with role `dev`; anywhere else the route answers 404. Load test data
 
 ### 7.6 Backups and after the rally
 - D1 Time Travel restores the database to any minute in the window (7 days free, 30 paid):
-  `npx wrangler d1 time-travel restore snafu-rally --timestamp=<ISO time>`.
-- `npm run export` runs `wrangler d1 export snafu-rally --remote --output backups/snafu-rally-<date>.sql`.
+  `npx wrangler d1 time-travel restore snafu-rally -c wrangler.deploy.jsonc --timestamp=<ISO time>`.
+- `npm run export` runs `npm run check`, then `wrangler d1 export snafu-rally --remote -c wrangler.deploy.jsonc --output backups/snafu-rally-<date>.sql`.
 - Photos stay in R2 until deleted. Reference photos can be downloaded as a zip (12.4).
 
 ---
@@ -1086,7 +1105,9 @@ not get the answer). Tests fail on page errors. Tests:
 19. files (no browser): no secrets committed (no private keys, no API tokens, no `sb_secret_`); pages
     load only same-origin scripts; no inline `on...=` handlers; rider page has the no-referrer meta;
     `_headers` has the CSP; `wrangler.jsonc` top level has no `ALLOW_DEV_LOGIN`; `check-config.mjs`
-    refuses placeholders and dev sign-in, accepts a filled-in config.
+    refuses placeholders and dev sign-in, accepts a filled-in config; the committed `wrangler.jsonc`
+    keeps its placeholders, `deploy.env` and `wrangler.deploy.jsonc` are in `.gitignore`, and
+    `deploy-config.mjs` fills the placeholders and refuses missing or odd-looking values.
 20. hostile text (`"'><img src=x onerror=...><script>...`) as event name, names, notes, reasons,
     emails, actions and error messages renders as text on rider, review (cards, table, dialog, add
     form, rider summary), activity, admin, bonuses, scout and leader board pages; nothing runs.

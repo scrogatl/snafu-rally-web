@@ -20,8 +20,10 @@ Cloudflare Access for staff sign-in.
 | `leaderboard.html` | Anyone | Live ranking (can be hidden until results are announced). |
 
 There are no secrets in this app. The Worker reaches the database and bucket through bindings, and
-staff sign-in tokens are checked against Cloudflare's public keys. Every value in `wrangler.jsonc` only
-names things, so the filled-in file is committed.
+staff sign-in tokens are checked against Cloudflare's public keys. The production database id,
+Access team domain and AUD tag only name things, but they are still kept out of this public repo:
+`wrangler.jsonc` holds `REPLACE-WITH` placeholders, and the real values live in `deploy.env` on your
+computer (or in Workers Builds variables), which is never committed.
 
 ## Setup (once, about 30 minutes)
 
@@ -44,8 +46,9 @@ npx wrangler d1 create snafu-rally
 ```bash
 npx wrangler r2 bucket create snafu-rally-photos
 ```
-Put the database id that the first command prints into `wrangler.jsonc` as `database_id` (top level,
-not under `env.dev`).
+If Wrangler asks whether to add the new database or bucket to `wrangler.jsonc`, answer **No**: it
+would add a second entry with the wrong binding name. Keep the database id that the first command
+prints for step 4.
 
 **3. Staff sign-in (Cloudflare Access)**
 
@@ -68,32 +71,46 @@ In the Cloudflare dashboard, open **Zero Trust** (the free plan covers up to 50 
 5. Access controls -> Applications -> Edit on `SNAFU staff` -> Additional settings: copy the
    **Application Audience (AUD) Tag**.
 
-**4. Fill in `wrangler.jsonc`** (top level):
-- `routes[0].pattern`: your host name, for example `app.snafurally.com`
-- `vars.ACCESS_TEAM_DOMAIN`: `<team>.cloudflareaccess.com`
-- `vars.ACCESS_AUD`: the AUD tag
+**4. Fill in `deploy.env`.** Create a file named `deploy.env` in the repository folder (it is in
+`.gitignore`, so it is never committed) with your three values:
+```
+RALLY_D1_DATABASE_ID=<the database id from step 2>
+RALLY_ACCESS_TEAM_DOMAIN=<team>.cloudflareaccess.com
+RALLY_ACCESS_AUD=<the AUD tag from step 3>
+```
+`wrangler.jsonc` itself keeps its `REPLACE-WITH` placeholders; do not put the values there. The host
+name is in `wrangler.jsonc` (`routes[0].pattern`, for example `app.snafurally.com`); change it there
+if yours is different.
 
 Check it:
 ```bash
 npm run check
 ```
-It says `Config looks ready to deploy.`, or names the field that still needs a value.
+It fills the placeholders from `deploy.env` into `wrangler.deploy.jsonc` (also never committed) and
+says `Config looks ready to deploy.`, or names the value that is missing or looks wrong.
 
 **5. Deploy**
 ```bash
 npm run deploy
 ```
-This checks the config, applies any new database migrations and deploys the Worker. Running it
-again is harmless: migrations already applied are skipped.
+This runs the check, applies any new database migrations and deploys the Worker, all with
+`wrangler.deploy.jsonc`. Running it again is harmless: migrations already applied are skipped.
 
 **6. Add the first admin.** The first admin is added with SQL (nobody can make themselves a scorer
 from the pages). After that, admins add more scorers and admins on the admin page. Use a lower case
 email; `1` makes an admin:
 ```bash
-npx wrangler d1 execute snafu-rally --remote --command "insert into scorers (email, is_admin) values ('you@example.com', 1)"
+npx wrangler d1 execute snafu-rally --remote -c wrangler.deploy.jsonc --command "insert into scorers (email, is_admin) values ('you@example.com', 1)"
 ```
+Every Wrangler command on the real database needs `-c wrangler.deploy.jsonc` (run `npm run check`
+first if the file is missing): `wrangler.jsonc` only has the placeholder id.
 The D1 console in the Cloudflare dashboard works too. The same command is the way back in if every
 admin is ever lost (the app refuses to remove the last admin, but SQL can still change anything).
+
+**Deploying from GitHub instead (Workers Builds).** In the Cloudflare dashboard, connect the Worker
+to the GitHub repo, set the deploy command to `npm run deploy`, and add the three `RALLY_...` values
+as build variables in the Worker's build settings. Build only from `main`: preview
+builds would share the production database and bucket.
 
 **7. Try it.** Open `https://app.snafurally.com/staff/admin.html`, sign in with your email, and follow
 the [admin guide](docs/admin-guide.md): import the files in `samples/`, open a rider link on your phone,
@@ -117,7 +134,7 @@ Switch plans under Workers & Pages -> Plans. R2's free storage (10 GB) holds man
 ## Backups
 
 - **Restore to a past minute:** D1 keeps 7 days of history (30 on Workers Paid):
-  `npx wrangler d1 time-travel restore snafu-rally --timestamp=<ISO time>`
+  `npx wrangler d1 time-travel restore snafu-rally -c wrangler.deploy.jsonc --timestamp=<ISO time>`
 - **Keep a copy after a rally:** `npm run export` saves the whole database as
   `backups/snafu-rally-<date and time>.sql` (the `backups/` folder is not committed).
 - Photos stay in the R2 bucket until someone deletes them. The Bonuses page downloads all reference

@@ -9,6 +9,7 @@ import {
   TOKEN1, ADMIN, SCORER, SCOUTER, PNG2,
 } from './harness.mjs';
 import { parseJsonc, checkConfig } from '../../scripts/check-config.mjs';
+import { fillConfig } from '../../scripts/deploy-config.mjs';
 
 useServer();
 beforeEach(reset);
@@ -145,6 +146,34 @@ test('files: check-config refuses placeholders and dev sign-in, accepts a filled
   const jwks = structuredClone(filled);
   jwks.vars.ACCESS_JWKS = '{}';
   assert.match(checkConfig(jwks).join('\n'), /ACCESS_JWKS is for tests only/);
+});
+
+test('files: the committed wrangler.jsonc keeps placeholders; deploy-config fills them from variables', () => {
+  const source = text('wrangler.jsonc');
+  const config = parseJsonc(source);
+  assert.equal(config.d1_databases[0].database_id, 'REPLACE-WITH-DATABASE-ID', 'no real database id in the repo');
+  assert.equal(config.vars.ACCESS_TEAM_DOMAIN, 'REPLACE-WITH-TEAM.cloudflareaccess.com');
+  assert.equal(config.vars.ACCESS_AUD, 'REPLACE-WITH-ACCESS-AUD');
+  assert.match(text('.gitignore'), /^deploy\.env$/m);
+  assert.match(text('.gitignore'), /^wrangler\.deploy\.jsonc$/m);
+
+  const env = {
+    RALLY_D1_DATABASE_ID: '0c0ffee0-0000-4000-8000-000000000000',
+    RALLY_ACCESS_TEAM_DOMAIN: 'rally.cloudflareaccess.com',
+    RALLY_ACCESS_AUD: 'a'.repeat(64),
+  };
+  const filled = fillConfig(source, env);
+  assert.deepEqual(filled.problems, []);
+  const out = parseJsonc(filled.text);
+  assert.equal(out.d1_databases[0].database_id, env.RALLY_D1_DATABASE_ID);
+  assert.equal(out.vars.ACCESS_AUD, env.RALLY_ACCESS_AUD);
+  assert.equal(out.env.dev.d1_databases[0].database_id, 'local-dev', 'env.dev is left alone');
+  assert.deepEqual(checkConfig(out), []);
+
+  const missing = fillConfig(source, { ...env, RALLY_ACCESS_AUD: '' });
+  assert.match(missing.problems.join('\n'), /RALLY_ACCESS_AUD is not set/);
+  const bad = fillConfig(source, { ...env, RALLY_ACCESS_TEAM_DOMAIN: 'https://rally.cloudflareaccess.com' });
+  assert.match(bad.problems.join('\n'), /RALLY_ACCESS_TEAM_DOMAIN does not look right/);
 });
 
 // ---- 20. Hostile text ----------------------------------------------------------------------------

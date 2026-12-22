@@ -108,7 +108,7 @@ npm test             # Worker tests (vitest + @cloudflare/vitest-plugin) + brows
 npm run test:worker  # database, routes, security (seconds, no browser)
 npm run test:web     # browser tests against wrangler dev on port 8788
 npm run dev          # local app at http://localhost:8787 (local D1 and R2 in .wrangler/)
-npm run check        # config ready to deploy?
+npm run check        # fill deploy.env values into wrangler.deploy.jsonc; ready to deploy?
 npm run deploy       # check, apply migrations to the remote D1, deploy the Worker
 npm run export       # D1 export to backups/ after a rally
 ```
@@ -120,9 +120,13 @@ or load `tests/seed.sql`.
 
 ## Config and hosting
 - `wrangler.jsonc`: top level = production (custom domain route, D1 id, R2 bucket, Access team domain
-  and AUD tag); `env.dev` = local and tests. None of these values are secrets; the filled-in file is
-  committed. `scripts/check-config.mjs` refuses to deploy with `REPLACE-WITH` placeholders or with
-  `ALLOW_DEV_LOGIN` at the top level.
+  and AUD tag); `env.dev` = local and tests. None of these values are secrets, but the repo is public,
+  so the committed file keeps `REPLACE-WITH` placeholders for the D1 id, team domain and AUD tag.
+  `scripts/deploy-config.mjs` fills them from `deploy.env` (local, gitignored) or Workers Builds
+  variables (`RALLY_D1_DATABASE_ID`, `RALLY_ACCESS_TEAM_DOMAIN`, `RALLY_ACCESS_AUD`) into
+  `wrangler.deploy.jsonc` (gitignored); every remote Wrangler command uses `-c wrangler.deploy.jsonc`.
+  Never commit the real values. `scripts/check-config.mjs` then refuses to deploy with placeholders
+  left or with `ALLOW_DEV_LOGIN` at the top level.
 - `assets.html_handling` is `"none"` so `rider.html?t=...` is never redirected (which would drop the token).
 - Deploys: `npm run deploy`, or Workers Builds from GitHub `main`. Keep non-main branch builds off:
   previews would share the production database and bucket.
