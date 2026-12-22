@@ -176,6 +176,20 @@ export function keep(key, value) {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* ignore */ }
 }
 
+// A list that folds away: <details class="fold" data-fold="<store key>"><summary><span class="fold-count">
+// </span></summary>...</details>. Open or closed is remembered per list; open the first time.
+// count(shown, total, one, many) writes "40 riders" or "3 of 40 bonuses" in the summary.
+export function foldList(details) {
+  details.open = remember(details.dataset.fold, true) !== false;
+  details.addEventListener('toggle', () => keep(details.dataset.fold, details.open));
+  return {
+    count(shown, total, one, many) {
+      const noun = total === 1 ? one : many;
+      details.querySelector('.fold-count').textContent = shown === total ? `${total} ${noun}` : `${shown} of ${total} ${noun}`;
+    },
+  };
+}
+
 // Sortable table. Click a header to sort; click again to reverse. The choice is remembered.
 //   cols: [{ key, label, num (right-align), desc (first click sorts high-to-low),
 //            value(row) -> sort value (default row[key]), cell(row) -> HTML (default escaped value),

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Page script for admin.html (kept out of the page: the CSP allows same-origin script files only).
 import { $, esc, api, errorText, showMessage, currentStaff, notOnList, navBar, wireSignOut,
-         sortableTable } from '../lib.js';
+         sortableTable, foldList } from '../lib.js';
 import { importHtml, wireImport, saveError, openEditor, ago } from './setup.js';
 const app = $('#app');
 
@@ -45,7 +45,9 @@ async function start() {
       <div class="row"><button type="button" data-add="rider">Add rider</button>
         <button type="button" id="dl-links" class="secondary">Download links as CSV</button></div>
       <div id="riders-msg" class="msg" hidden></div>
-      <div id="riders"></div>
+      <details class="fold" data-fold="admin_fold_riders"><summary><span class="fold-count"></span></summary>
+        <div id="riders"></div>
+      </details>
     </div>
 
     <div class="card"><h2>Scouters</h2>
@@ -53,7 +55,9 @@ async function start() {
         on the Bonuses page. They sign in with a one-time code sent to their email on the phone they will use, and see only the Scout page.</p>
       <div class="row"><button type="button" data-add="scouter">Add scouter</button></div>
       <div id="scouters-msg" class="msg" hidden></div>
-      <div id="scouters"></div>
+      <details class="fold" data-fold="admin_fold_scouters"><summary><span class="fold-count"></span></summary>
+        <div id="scouters"></div>
+      </details>
     </div>
 
     <div class="card"><h2>Delete</h2>
@@ -109,7 +113,10 @@ let scouters = [];
 const tables = {};
 const linkFor = (t) => new URL(`/rider.html?t=${t}`, location.origin).href;
 
+const folds = {};
 function makeTables() {
+  folds.riders = foldList($('[data-fold="admin_fold_riders"]'));
+  folds.scouters = foldList($('[data-fold="admin_fold_scouters"]'));
   const btn = (attrs, label, cls = 'link') => `<button type="button" class="${cls}" ${attrs}>${label}</button>`;
   tables.riders = sortableTable($('#riders'), [
     { key: 'rider_number', label: '#', num: true },
@@ -142,6 +149,8 @@ async function loadAll() {
   if (s.status === 'fulfilled') scouters = s.value;
   tables.riders.set(riders);
   tables.scouters.set(scouters);
+  folds.riders.count(riders.length, riders.length, 'rider', 'riders');
+  folds.scouters.count(scouters.length, scouters.length, 'scouter', 'scouters');
 }
 
 function downloadLinks() {

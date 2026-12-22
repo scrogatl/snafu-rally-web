@@ -342,3 +342,28 @@ test('bonuses page: a photo that fails to download is listed, the rest are still
   await page.locator('#bonuses-msg', { hasText: 'Could not download: BRDG.' }).waitFor();
   assert.deepEqual(errors, []);
 });
+
+test('bonuses page: the bonuses and combos lists fold away; the count follows the photo filter', async () => {
+  await setRef('BRDG');
+  const { page, errors } = await newPage({ as: ADMIN });
+  await page.goto('/staff/bonuses.html');
+  await page.getByRole('tab', { name: 'Bonuses', exact: true }).click();
+  const fold = page.locator('[data-fold="bonuses_fold_bonuses"]');
+  await fold.locator('.fold-count', { hasText: '5 bonuses' }).waitFor();
+  await page.check('#needs-only');
+  assert.equal(await fold.locator('.fold-count').textContent(), '2 of 5 bonuses');
+  await page.uncheck('#needs-only');
+
+  await fold.locator('summary').click();
+  assert.equal(await page.isVisible('#bonuses table'), false);
+  await page.getByRole('tab', { name: 'Combos', exact: true }).click();
+  assert.equal(await page.textContent('[data-fold="bonuses_fold_combos"] .fold-count'), '1 combo');
+  assert.equal(await page.isVisible('#combos table'), true);
+  await page.reload();
+  await page.getByRole('tab', { name: 'Bonuses', exact: true }).click();
+  await fold.locator('.fold-count', { hasText: '5 bonuses' }).waitFor();
+  assert.equal(await fold.evaluate((d) => d.open), false, 'remembered');
+  await fold.locator('summary').click();
+  assert.equal(await page.isVisible('#bonuses table'), true);
+  assert.deepEqual(errors, []);
+});

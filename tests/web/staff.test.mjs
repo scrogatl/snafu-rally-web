@@ -322,3 +322,30 @@ test('admin: rider page flags load and save', async () => {
   await page.getByText('Attempts allowed must be a whole number from 1 to 10.').waitFor();
   assert.deepEqual(errors, []);
 });
+
+test('admin: the riders and scouters lists fold away with a count, and stay folded after a reload', async () => {
+  const { page, errors } = await newPage({ as: ADMIN });
+  await page.goto('/staff/admin.html');
+  const riders = page.locator('[data-fold="admin_fold_riders"]');
+  await riders.locator('.fold-count', { hasText: '2 riders' }).waitFor();
+  assert.equal(await page.textContent('[data-fold="admin_fold_scouters"] .fold-count'), '1 scouter');
+  assert.equal(await page.isVisible('#riders table'), true, 'open the first time');
+
+  await riders.locator('summary').click();
+  assert.equal(await page.isVisible('#riders table'), false);
+  assert.equal(await page.isVisible('[data-add="rider"]'), true, 'the buttons stay visible');
+  await page.reload();
+  await riders.locator('.fold-count', { hasText: '2 riders' }).waitFor();
+  assert.equal(await riders.evaluate((d) => d.open), false, 'remembered');
+  assert.equal(await page.isVisible('#scouters table'), true, 'each list on its own');
+
+  // Adding a rider while folded updates the count
+  await page.click('[data-add="rider"]');
+  await page.locator('#edit #f-number').fill('3');
+  await page.locator('#edit #f-name').fill('Cy Rider');
+  await page.locator('#edit').getByRole('button', { name: 'Save' }).click();
+  await riders.locator('.fold-count', { hasText: '3 riders' }).waitFor();
+  await riders.locator('summary').click();
+  await page.locator('#riders tbody tr', { hasText: 'Cy Rider' }).waitFor();
+  assert.deepEqual(errors, []);
+});

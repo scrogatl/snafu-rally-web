@@ -202,6 +202,9 @@ Open **Admin**.
   Their links do not change.
 - **One at a time:** **Add rider** on the Riders card.
 
+Long lists fold away: tap the count above a list ("40 riders") to hide or show it. The page remembers
+your choice. The same works for scouters, and for bonuses and combos on the Bonuses page.
+
 ### Send each rider their link
 Every rider has a private link (the **open** link in the Riders table). The link is their key: anyone
 with it can send bonuses as that rider, so send it only to them.

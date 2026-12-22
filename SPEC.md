@@ -826,6 +826,11 @@ admin.html has a Scouters card (12.5). The CSV checks and edit dialog code are s
 - Result: `Imported <n> <kind>.`, then lists reload. Help text: import bonuses before combos.
 - Lists use `sortableTable` (sorts remembered as `admin_sort_riders|bonuses|combos|scouters`). Each list
   card has its own message box; an action's result is shown after the lists reload.
+- Long lists fold away: each table sits in `<details class="fold" data-fold="<key>">` whose summary is
+  the count (`2 riders`, `1 scouter`; on the Bonuses page `5 bonuses`, or `2 of 5 bonuses` while
+  "Needs a photo only" is ticked, and `1 combo`). Closed adds ` - tap to show`. Open the first time;
+  open or closed is remembered per list (`admin_fold_riders|scouters`, `bonuses_fold_bonuses|combos`,
+  helper `foldList()` in `lib.js`). The card's buttons stay visible when folded.
 - **Riders** card (`GET /api/staff/admin/riders`): "Add rider", "Download links as CSV" (PapaParse
   unparse -> `rider-links.csv` with `Rider Number, Name, Email, Link`). Columns #, Name, Email, Link
   (`open`, `rider.html?t=<token>` resolved against the site root), Edit / New link (confirm) / Delete

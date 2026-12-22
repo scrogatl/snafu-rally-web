@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Page script for bonuses.html (kept out of the page: the CSP allows same-origin script files only).
 import { $, esc, api, fmtTime, errorText, showMessage, currentStaff, notOnList, navBar, wireSignOut,
-         sortableTable, shrinkImage, remember, keep } from '../lib.js';
+         sortableTable, shrinkImage, remember, keep, foldList } from '../lib.js';
 import { importHtml, wireImport, saveError, openEditor, CODE_RE, bonusFileName, photoExt, makeZip, saveBlob } from './setup.js';
 const app = $('#app');
 
@@ -52,7 +52,9 @@ async function start() {
           <label class="check"><input type="checkbox" id="needs-only"> Needs a photo only</label></div>
         <p class="muted">Downloaded photos are named by bonus code, in lower case (ABCD -&gt; abcd.jpg).</p>
         <div id="bonuses-msg" class="msg" hidden></div>
+        <details class="fold" data-fold="bonuses_fold_bonuses"><summary><span class="fold-count"></span></summary>
         <div id="bonuses"></div>
+      </details>
       </div>
     </section>
 
@@ -62,7 +64,9 @@ async function start() {
           as a bonus first, then list its bonuses here.</p>
         <div class="row"><button type="button" data-add="combo">Add combo</button></div>
         <div id="combos-msg" class="msg" hidden></div>
+        <details class="fold" data-fold="bonuses_fold_combos"><summary><span class="fold-count"></span></summary>
         <div id="combos"></div>
+      </details>
       </div>
     </section>
 
@@ -138,6 +142,7 @@ async function loadAll() {
   tables.decided.set(decided);
   drawBonuses();
   tables.combos.set(combos);
+  folds.combos.count(combos.length, combos.length, 'combo', 'combos');
 }
 
 // ---- Photos to review ----
@@ -220,7 +225,10 @@ function photoStatus(b) {
   return n ? { sort: 2, html: `<span class="badge pending">${n} waiting</span>` } : { sort: 1, html: '<span class="badge denied">Needed</span>' };
 }
 
+const folds = {};
 function makeTables() {
+  folds.bonuses = foldList($('[data-fold="bonuses_fold_bonuses"]'));
+  folds.combos = foldList($('[data-fold="bonuses_fold_combos"]'));
   const btn = (attrs, label) => `<button type="button" class="link" ${attrs}>${label}</button>`;
   tables.bonuses = sortableTable($('#bonuses'), [
     { key: 'photo', label: 'Photo status', value: (b) => photoStatus(b).sort, cell: (b) => photoStatus(b).html },
@@ -254,7 +262,9 @@ function makeTables() {
 }
 
 function drawBonuses() {
-  tables.bonuses.set($('#needs-only').checked ? bonuses.filter((b) => needsPhoto(b) && !b.ref_photo_path) : bonuses);
+  const shown = $('#needs-only').checked ? bonuses.filter((b) => needsPhoto(b) && !b.ref_photo_path) : bonuses;
+  tables.bonuses.set(shown);
+  folds.bonuses.count(shown.length, bonuses.length, 'bonus', 'bonuses');
 }
 
 async function onClick(ev) {
