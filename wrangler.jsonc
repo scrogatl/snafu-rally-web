@@ -23,9 +23,6 @@
       "enabled": true,
       "head_sampling_rate": 1,
       "persist": true
-    },
-    "issue_detection": {
-      "enabled": false
     }
   },
   // Only the custom domain below serves the app. The workers.dev address and preview
