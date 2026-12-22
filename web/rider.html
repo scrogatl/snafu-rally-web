@@ -9,7 +9,7 @@
   <title>Rally Bonuses</title>
   <link rel="stylesheet" href="styles.css">
 </head>
-<body>
+<body class="no-picture">
 <main>
   <header id="head">
     <h1 id="event-name">Rally Bonuses</h1>
@@ -18,6 +18,9 @@
   <div id="score-card" class="card score-card" hidden>
     <div class="score-total"><span id="score-total">0</span> <span class="muted">pts</span></div>
     <p class="muted" id="score-line"></p>
+    <!-- Only inside the score card, so it shows only when riders may see scores. A new tab: a link saved
+         to the Home Screen may open with no back button. noreferrer: the address holds the token. -->
+    <a class="board-link" href="leaderboard.html" target="_blank" rel="noopener noreferrer">Leader board</a>
   </div>
   <div id="msg" class="msg" hidden></div>
 

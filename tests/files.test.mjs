@@ -136,6 +136,7 @@ test('files: pictures stay small for riders on poor signal, and phones keep them
   const size = (f) => statSync(new URL(f, root)).size;
   assert.ok(size('web/img/bg.jpg') <= 40_000, `web/img/bg.jpg is ${size('web/img/bg.jpg')} bytes: every page loads it`);
   assert.ok(size('web/img/splash.jpg') <= 150_000, 'web/img/splash.jpg (landing page only) under 150 KB');
-  assert.match(text('web/styles.css'), /url\("img\/bg\.jpg"\)/, 'every page uses the small picture');
+  assert.match(text('web/styles.css'), /url\("img\/bg\.jpg"\)/, 'staff and public pages use the small picture');
+  assert.match(text('web/rider.html'), /<body class="no-picture">/, 'the rider page goes without it');
   assert.match(text('web/_headers'), /^\/img\/\*\n\s+Cache-Control: public, max-age=31536000, immutable$/m);
 });

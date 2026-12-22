@@ -45,6 +45,7 @@ test('smoke: rider: submit with photo -> Received; one upload, one claim with th
   assert.match(claims[0].photo_sha256, /^[0-9a-f]{64}$/);
   assert.equal(claims[0].client_id, bodyOf(requests.find(isSubmit)).client_id);
   assert.ok(await page.locator('[data-code="ABCD"] .badge', { hasText: 'Waiting for review' }).isVisible());
+  assert.deepEqual(requests.filter((r) => r.url.includes('/img/')).map((r) => r.url), [], 'no background picture on the rider page');
   assert.deepEqual(errors, []);
 });
 
@@ -194,6 +195,10 @@ test('rider: score at the top; claimed bonuses grouped, filtered and remembered'
   await page.goto(riderUrl());
   await page.getByText('Rider 1 - Ada Rider').waitFor();
   assert.equal(await page.textContent('#score-total'), '495');
+  const board = page.getByRole('link', { name: 'Leader board' });
+  assert.equal(await board.isVisible(), true, 'leader board link with the score');
+  assert.deepEqual(await board.evaluate((a) => [a.getAttribute('href'), a.target, a.rel]),
+    ['leaderboard.html', '_blank', 'noopener noreferrer']);
   assert.equal(await page.textContent('#score-line'), '3 bonuses approved - 1 waiting for review - includes a 10% penalty');
   assert.equal(await page.locator('[data-code="LATE"]').count(), 0, 'penalties are not listed');
 
@@ -299,6 +304,7 @@ test('rider: admin hides the score and results; the page then says only "Receive
   await page.goto(riderUrl());
   await page.locator('#bonus-list .badge', { hasText: 'Received' }).waitFor();
   assert.equal(await page.isVisible('#score-card'), false, 'no score');
+  assert.equal(await page.getByRole('link', { name: 'Leader board' }).isVisible(), false, 'no leader board link either');
   await page.locator('[data-filter="claimed"]').click();
   assert.deepEqual(await codes(page), ['BRDG']);
 

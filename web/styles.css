@@ -29,6 +29,9 @@ body::before {
   content: ""; position: fixed; inset: 0; z-index: -1;
   background: linear-gradient(var(--veil), var(--veil)), url("img/bg.jpg") center 70% / cover no-repeat;
 }
+/* The rider page goes without it: riders are often on poor signal, and the bonus list hides it anyway.
+   The background must be cleared too: a browser downloads it as soon as the style names it. */
+body.no-picture::before { content: none; background: none; }
 main { max-width: 860px; margin: 0 auto; padding: 16px; }
 h1 { font-size: 1.4rem; margin: 0 0 4px; }
 h2 { font-size: 1.15rem; margin: 0 0 8px; }
@@ -93,6 +96,7 @@ dialog img { max-width: 92vw; max-height: 85vh; display: block; }
 .score-card { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .score-total { font-size: 2rem; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.1; }
 .score-card p { margin: 0; }
+.score-card .board-link { flex-basis: 100%; color: var(--accent); font-weight: 600; text-decoration: none; padding: 4px 0; }
 .tabs .count { font-weight: 400; opacity: 0.85; }
 .check { display: flex; align-items: center; gap: 8px; margin: 4px 0 10px; }
 .check input { min-height: 0; width: 22px; height: 22px; }

@@ -731,7 +731,10 @@ always come from this list, never from the address. The page then drops `?error=
 - Header: event name (also `document.title`) and `Rider <n> - <name>`.
 - **Score card** at top: big total + `pts`; line joined with ` - `:
   `N bonus(es) approved`, `N waiting for review` (pending and not counted), `includes a X% penalty`.
-  Hidden if `session.score` is null.
+  Below it a `Leader board` link to `leaderboard.html`, opened in a new tab (`target="_blank"`,
+  `rel="noopener noreferrer"`: a Home Screen link may have no back button, and the address holds the
+  token). The card, link included, is hidden if `session.score` is null (score hidden by the admin,
+  which also closes the public leader board).
 - If claims closed: warn message `'Claims are closed.'`
 - **List view**: tabs `To get`, `Claimed`, `All`, each with a count. "Claimed" = counted, approved,
   pending or denied. "To get" = not claimed, or denied with
@@ -901,9 +904,11 @@ the last table and adds `No signal - last updated <ago>.`
 
 ### 6.10 `styles.css`
 CSS variables with light and `prefers-color-scheme: dark` palettes (bg, card, text, muted, line,
-accent, ok/warn/err + backgrounds, info-bg, veil). Every page has the rally picture as a background:
-`web/img/bg.jpg` (400 px wide, at most 40 KB, since riders load it on poor signal) on a fixed
-`body::before` layer under a `--veil` colour, so text stays easy to read; none when printing. The
+accent, ok/warn/err + backgrounds, info-bg, veil). Every page except the rider page has the rally
+picture as a background: `web/img/bg.jpg` (400 px wide, at most 40 KB) on a fixed `body::before`
+layer under a `--veil` colour, so text stays easy to read; none when printing. `rider.html` has
+`<body class="no-picture">` (no layer and no background, so the picture is never downloaded): riders are often on poor
+signal and the bonus list covers it. The
 landing page also shows the full `web/img/splash.jpg` (6.4). `web/_headers` lets browsers keep
 `/img/*` for a year (`immutable`): a changed picture gets a new file name. `[hidden] { display:none !important }`. System font 16px.
 `main` max-width 860px. Classes: `.card`, `.stack`, `.row`, `.grow`, `.muted`, `.msg` (+ `.ok/.error/.warn`),
