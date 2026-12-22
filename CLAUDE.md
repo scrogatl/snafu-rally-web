@@ -12,8 +12,9 @@ Access), built in steps. Done: step 1 (project files, `migrations/0001_initial.s
 route table, auth, errors, write guard, `check-config.mjs`), step 2 (every route in SPEC 5.3, with
 Worker tests per module; details the spec left open are in SPEC 5.9) and step 3 (pages in `web/` on
 the new API; each page's script is a same-origin `<page>.js` file because the CSP allows no inline
-scripts; `tests/seed.sql` holds local test data). Next: step 4 `security.test.ts`, step 5 browser
-tests. The old tests no longer run from `npm test`. Remove `supabase/`, `netlify.toml`,
+scripts; `tests/seed.sql` holds local test data) and step 4 (`security.test.ts`; `vitest.config.ts` hands it SPEC.md,
+`web/_headers` and the Worker source as `TEST_*` bindings, since the tests run with no file system).
+Next: step 5 browser tests. Notes for later are in `TODO.md`. The old tests no longer run from `npm test`. Remove `supabase/`, `netlify.toml`,
 `scripts/write-config.mjs` and the old tests once the new build replaces them.
 
 ## Event profile (drives design choices)

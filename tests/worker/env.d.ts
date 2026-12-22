@@ -10,5 +10,8 @@ declare namespace Cloudflare {
     ACCESS_JWKS?: string;
     TEST_MIGRATIONS: import('cloudflare:test').D1Migration[];
     TEST_ACCESS_PRIVATE_JWK: string;
+    TEST_SPEC: string;
+    TEST_WEB_HEADERS: string;
+    TEST_WORKER_SOURCE: string;
   }
 }
