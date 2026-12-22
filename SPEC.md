@@ -69,7 +69,7 @@ Pin exact versions in `package-lock.json`. No supabase-js, no Netlify, no CDN sc
   "test:worker": "vitest run",
   "test:files": "node --test tests/files.test.mjs",
   "test:web": "node --test --test-concurrency=1 tests/web/*.test.mjs",
-  "check": "node --env-file-if-exists=deploy.env scripts/deploy-config.mjs && node scripts/check-config.mjs wrangler.deploy.jsonc",
+  "check": "node scripts/deploy-config.mjs && node scripts/check-config.mjs wrangler.deploy.jsonc",
   "deploy": "npm run check && wrangler d1 migrations apply snafu-rally --remote -c wrangler.deploy.jsonc --env= && node scripts/deploy.mjs",
   "export": "npm run check && node scripts/export.mjs"
 }
@@ -1002,8 +1002,10 @@ R2 through bindings, and Access tokens are checked against Cloudflare's public k
 R2 free storage (10 GB) holds many rallies of 1600 px photos; reading photos costs nothing.
 
 ### 7.4 `scripts/deploy-config.mjs` and `scripts/check-config.mjs` (no dependencies)
-`npm run check` (and so `npm run deploy` and `npm run export`) first runs `deploy-config.mjs` with
-`node --env-file-if-exists=deploy.env`. It replaces, as text so comments stay, the placeholders in
+`npm run check` (and so `npm run deploy` and `npm run export`) first runs `deploy-config.mjs`. It stops
+with a plain message on a Node older than 22.19 (Wrangler needs it; `.nvmrc` names Node 24 and
+`package.json` has `engines`), reads `deploy.env` itself (variables already set, such as Workers Builds
+variables, win), and replaces, as text so comments stay, the placeholders in
 `wrangler.jsonc` with environment variables and writes `wrangler.deploy.jsonc`:
 `REPLACE-WITH-DATABASE-ID` <- `RALLY_D1_DATABASE_ID` (a UUID), `REPLACE-WITH-TEAM.cloudflareaccess.com`
 <- `RALLY_ACCESS_TEAM_DOMAIN` (`<team>.cloudflareaccess.com`), `REPLACE-WITH-ACCESS-AUD` <-

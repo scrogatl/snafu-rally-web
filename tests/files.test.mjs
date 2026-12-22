@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { parseJsonc, checkConfig } from '../scripts/check-config.mjs';
-import { fillConfig } from '../scripts/deploy-config.mjs';
+import { fillConfig, parseEnvFile, nodeTooOld } from '../scripts/deploy-config.mjs';
 import { versionLabel } from '../scripts/deploy.mjs';
 
 const root = new URL('..', import.meta.url);
@@ -156,4 +156,16 @@ test('files: a deploy is labelled with its git commit, and says when there were 
   assert.ok(long.message.length <= 100, `message is ${long.message.length} characters`);
   assert.match(long.message, /\.\.\. \(plus uncommitted changes\)$/);
   assert.match(text('package.json'), /"deploy": "[^"]*node scripts\/deploy\.mjs"/);
+});
+
+test('files: deploy.env is read without Node flags; an old Node gets a plain message', () => {
+  assert.deepEqual(parseEnvFile('# comment\r\n\r\nRALLY_A=1\nexport RALLY_B = "two words"\nRALLY_C=\'x\'\nnot a line\n'),
+    { RALLY_A: '1', RALLY_B: 'two words', RALLY_C: 'x' });
+  assert.equal(nodeTooOld('18.19.1'), true);
+  assert.equal(nodeTooOld('22.18.0'), true);
+  assert.equal(nodeTooOld('22.19.0'), false);
+  assert.equal(nodeTooOld('24.16.0'), false);
+  assert.doesNotMatch(text('package.json'), /--env-file/, 'no Node flag that old versions reject');
+  assert.match(text('package.json'), /"engines": \{ "node": ">=22\.19" \}/);
+  assert.equal(text('.nvmrc').trim(), '24');
 });
