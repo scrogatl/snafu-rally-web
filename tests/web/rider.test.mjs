@@ -23,7 +23,7 @@ async function openBonus(page, code) {
   await page.locator('#claim-view').waitFor();
 }
 
-test('rider: submit with photo -> Received; one upload, one claim with the photo fingerprint', async () => {
+test('smoke: rider: submit with photo -> Received; one upload, one claim with the photo fingerprint', async () => {
   const { page, errors, requests } = await newPage();
   await page.goto(riderUrl());
   await page.getByText('Rider 1 - Ada Rider').waitFor();
@@ -48,7 +48,7 @@ test('rider: submit with photo -> Received; one upload, one claim with the photo
   assert.deepEqual(errors, []);
 });
 
-test('rider poor signal: the draft survives a failed send; Submit again gives one upload and one claim', async () => {
+test('smoke: rider poor signal: the draft survives a failed send; Submit again gives one upload and one claim', async () => {
   const { page, ctx, errors, requests } = await newPage();
   await page.goto(riderUrl());
   await openBonus(page, 'ABCD');

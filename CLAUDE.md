@@ -98,15 +98,18 @@ Not yet done: SPEC 11 items 2-4 (a real deploy and real phones). Notes for later
   never only in the page.
 - A new route must be added to the route table and to the list in SPEC 5.3; the security tests fail
   until both match.
-- Small, reviewed, iterative changes; run tests before calling something done.
+- Small, reviewed, iterative changes. Run `npm run test:quick` while working; run the full `npm test`
+  before a commit or a deploy.
 
 ## Commands
 ```
 npm install
 npm run test:setup   # one time, Chromium for browser tests
-npm test             # Worker tests (vitest + @cloudflare/vitest-plugin) + browser tests (Playwright)
-npm run test:worker  # database, routes, security (seconds, no browser)
-npm run test:web     # browser tests against wrangler dev on port 8788
+npm run test:quick   # ~1.5 min: Worker tests + file checks + the browser tests named "smoke: ..."
+npm test             # ~4 min, before a commit or deploy: Worker + file checks + all browser tests
+npm run test:worker  # database, routes, security (vitest, no browser)
+npm run test:files   # file checks, plain Node, no server (tests/files.test.mjs)
+npm run test:web     # all browser tests against wrangler dev on port 8788
 npm run dev          # local app at http://localhost:8787 (local D1 and R2 in .wrangler/)
 npm run check        # fill deploy.env values into wrangler.deploy.jsonc; ready to deploy?
 npm run deploy       # check, apply migrations to the remote D1, deploy the Worker
@@ -142,5 +145,8 @@ or load `tests/seed.sql`.
   each test calls `reset()` (back to the seed with one `wrangler d1 execute`) and sets up its data
   through the API. The files run one at a time (`--test-concurrency=1`): they share the port. Poor-signal tests use
   `context.setOffline(true)`: the draft survives a failed send, Submit again gives one claim, and
-  re-picking the same photo is answered `Already received`. Also file checks (no secrets, same-origin scripts only, CSP, dev sign-in off in
-  production config) and the hostile-text test on every page.
+  re-picking the same photo is answered `Already received`. Also the hostile-text test on every page.
+  Tests whose names start with `smoke: ` also run in `npm run test:quick` (it passes only the files
+  that have one, since each file starts its own server); keep that set small.
+- `tests/files.test.mjs` (plain `node:test`, no server): no secrets, same-origin scripts only, CSP,
+  dev sign-in off in production config, licence lines, config placeholders.

@@ -13,7 +13,7 @@ beforeEach(reset);
 const claim = (id) => rows(`select * from claims where id = '${id}'`)[0];
 const isDecide = (r) => r.method === 'POST' && /\/api\/staff\/claims\/[^/]+\/decide$/.test(r.url);
 
-test('scorer: pending claim with photo; deny needs a reason; approve calls the route; no Admin link', async () => {
+test('smoke: scorer: pending claim with photo; deny needs a reason; approve calls the route; no Admin link', async () => {
   const id = await riderClaim(TOKEN1, 'ABCD', { note: 'sign was behind a tree' });
   const { page, errors, requests } = await newPage({ as: SCORER });
   await page.goto('/staff/scorer.html');
@@ -171,7 +171,7 @@ test('activity: tiles, claim feed, riders never seen, staff last seen', async ()
   assert.deepEqual(errors, []);
 });
 
-test('staff pages: not-on-list messages; admin page refuses scorers; an expired sign-in stops auto-refresh', async () => {
+test('smoke: staff pages: not-on-list messages; admin page refuses scorers; an expired sign-in stops auto-refresh', async () => {
   const stranger = await newPage({ as: STRANGER });
   await stranger.page.goto('/staff/scorer.html');
   await stranger.page.getByText(`${STRANGER} is not on the scorer list. Ask the organizer to add it.`).waitFor();

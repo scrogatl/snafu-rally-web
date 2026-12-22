@@ -5,8 +5,10 @@
   "scripts": {
     "dev": "wrangler d1 migrations apply snafu-rally --local --env dev && wrangler dev --env dev --port 8787",
     "test:setup": "playwright install chromium",
-    "test": "npm run test:worker && npm run test:web",
+    "test": "npm run test:worker && npm run test:files && npm run test:web",
+    "test:quick": "npm run test:worker && npm run test:files && node --test --test-concurrency=1 --test-name-pattern=\"^smoke: \" tests/web/pages.test.mjs tests/web/rider.test.mjs tests/web/staff.test.mjs",
     "test:worker": "vitest run",
+    "test:files": "node --test tests/files.test.mjs",
     "test:web": "node --test --test-concurrency=1 tests/web/*.test.mjs",
     "check": "node --env-file-if-exists=deploy.env scripts/deploy-config.mjs && node scripts/check-config.mjs wrangler.deploy.jsonc",
     "deploy": "npm run check && wrangler d1 migrations apply snafu-rally --remote -c wrangler.deploy.jsonc && wrangler deploy -c wrangler.deploy.jsonc",

@@ -64,8 +64,10 @@ Pin exact versions in `package-lock.json`. No supabase-js, no Netlify, no CDN sc
 {
   "dev": "wrangler d1 migrations apply snafu-rally --local --env dev && wrangler dev --env dev --port 8787",
   "test:setup": "playwright install chromium",
-  "test": "npm run test:worker && npm run test:web",
+  "test": "npm run test:worker && npm run test:files && npm run test:web",
+  "test:quick": "npm run test:worker && npm run test:files && node --test --test-concurrency=1 --test-name-pattern=\"^smoke: \" tests/web/pages.test.mjs tests/web/rider.test.mjs tests/web/staff.test.mjs",
   "test:worker": "vitest run",
+  "test:files": "node --test tests/files.test.mjs",
   "test:web": "node --test --test-concurrency=1 tests/web/*.test.mjs",
   "check": "node --env-file-if-exists=deploy.env scripts/deploy-config.mjs && node scripts/check-config.mjs wrangler.deploy.jsonc",
   "deploy": "npm run check && wrangler d1 migrations apply snafu-rally --remote -c wrangler.deploy.jsonc && wrangler deploy -c wrangler.deploy.jsonc",
@@ -135,6 +137,7 @@ tests/worker/helpers.ts    seed(), call(), accessToken() and other test helpers
 tests/worker/*.test.ts     database, routes and security tests (section 8)
 tests/web/harness.mjs      starts wrangler dev (env dev, own local state in tmp/), seeds, opens Chromium
 tests/web/*.test.mjs       browser tests (section 8)
+tests/files.test.mjs       file checks with no server (section 8.2 test 19)
 ```
 
 Everything under `web/staff/` and `/api/staff/` is behind Cloudflare Access. Everything else is public.
@@ -1026,7 +1029,10 @@ route table with role `dev`; anywhere else the route answers 404. Load test data
 
 ## 8. Tests
 
-All tests must pass with `npm test` before the work is called done.
+All tests must pass with `npm test` before the work is called done. While working,
+`npm run test:quick` runs the Worker tests, the file checks and the browser tests whose names start
+with `smoke: ` (landing page, rider send, a failed send sent again, scorer approve, staff sign-in,
+hostile text): about 1.5 minutes instead of 4.
 
 ### 8.1 Worker tests (`tests/worker/*.test.ts`, vitest + vitest-plugin)
 `vitest.config.ts` uses the `env.dev` Worker config and reads `migrations/` with `readD1Migrations`.
@@ -1123,7 +1129,7 @@ not get the answer). Tests fail on page errors. Tests:
     keeps the last table. Landing page: a mistyped rider link and a missing staff page land on `/`
     with the right message and no token in the address; the code is dropped from the address; an
     unknown code shows the fixed generic text; the API keeps its JSON 404.
-19. files (no browser): no secrets committed (no private keys, no API tokens, no `sb_secret_`); pages
+19. files (no browser, in `tests/files.test.mjs`): no secrets committed (no private keys, no API tokens, no `sb_secret_`); pages
     load only same-origin scripts; no inline `on...=` handlers; rider page has the no-referrer meta;
     `_headers` has the CSP; `wrangler.jsonc` top level has no `ALLOW_DEV_LOGIN`; `check-config.mjs`
     refuses placeholders and dev sign-in, accepts a filled-in config; the committed `wrangler.jsonc`

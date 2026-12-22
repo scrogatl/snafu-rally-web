@@ -173,14 +173,23 @@ Rider links from the seed: `http://localhost:8787/rider.html?t=11111111-1111-411
 
 Tests:
 ```bash
+npm run test:quick
+```
+```bash
 npm test
 ```
+- `npm run test:quick` (about 1.5 minutes): the Worker tests, the file checks and the six browser
+  tests named `smoke: ...` (landing page, rider send, a failed send sent again, scorer approve, staff
+  sign-in, hostile text). Use it while working.
+- `npm test` (about 4 minutes): everything below. Run it before a commit or a deploy.
 - `npm run test:worker`: database, routes and security tests against the real Worker (seconds).
   The security tests compare the route table with SPEC 5.3 and call every route as every kind of
   caller.
+- `npm run test:files`: file checks with no server (under a second): no secrets, licence lines,
+  same-origin scripts only, the CSP, the config placeholders.
 - `npm run test:web`: browser tests in Chromium against `wrangler dev` on port 8788, with their own
   local state in `tmp/` (a few minutes). They include poor signal (sending offline, lost replies),
-  double sends, every staff page, file checks and hostile text on every page.
+  double sends, every staff page and hostile text on every page.
 
 A new route goes in `worker/routes.ts` and in the table in SPEC 5.3; the security tests fail until
 both match.
