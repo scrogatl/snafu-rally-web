@@ -934,15 +934,17 @@ R2 through bindings, and Access tokens are checked against Cloudflare's public k
    the rally uses a host name on it: `app.snafurally.com`. Path rules in Access need it.
 2. `npx wrangler login`; `npx wrangler d1 create snafu-rally` (put the id in `wrangler.jsonc`);
    `npx wrangler r2 bucket create snafu-rally-photos`.
-3. Zero Trust: pick a team name (gives `<team>.cloudflareaccess.com`). Settings -> Authentication:
-   add **One-time PIN** (Cloudflare emails a code; no mail server of ours) and, if wanted, **Google**.
-4. Access -> Applications -> Add a self-hosted application `SNAFU staff`, destinations
-   `<host>/staff` and `<host>/api/staff`, session duration 1 week. Policy: Allow, Include
-   **Everyone** (anyone who signs in with an email). The Worker decides roles from `scorers` and
+3. Zero Trust: pick a team name (gives `<team>.cloudflareaccess.com`). Integrations -> Identity
+   providers: add **One-time PIN** (Cloudflare emails a code; no mail server of ours) and, if
+   wanted, **Google**.
+4. Access controls -> Policies: a reusable policy `SNAFU staff`, Allow, Include **Everyone** (anyone
+   who signs in with an email). Access controls -> Applications -> Self-hosted and private
+   application `SNAFU staff`, public hostname destinations `<host>/staff` and `<host>/api/staff`,
+   session duration 1 week, that policy attached. The Worker decides roles from `scorers` and
    `scouters`, so adding a scouter on the admin page is all it takes. The free plan allows 50 users;
    a stranger who signs in uses a seat but gets nothing. To lock it down further, Include a list of
    emails instead (then each new staff email must be added there too).
-5. Copy the application's AUD tag and the team domain into `wrangler.jsonc` vars; set the route
+5. Copy the application's AUD tag (Edit -> Additional settings) and the team domain into `wrangler.jsonc` vars; set the route
    pattern to the host name.
 6. `npm run deploy`. Then add the first admin:
    `npx wrangler d1 execute snafu-rally --remote --command "insert into scorers (email, is_admin) values ('you@example.com', 1)"`.

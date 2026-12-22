@@ -50,16 +50,23 @@ not under `env.dev`).
 **3. Staff sign-in (Cloudflare Access)**
 
 In the Cloudflare dashboard, open **Zero Trust** (the free plan covers up to 50 people).
-1. Pick a team name. Your team domain is then `<team>.cloudflareaccess.com`.
-2. Settings -> Authentication -> Login methods: add **One-time PIN** (Cloudflare emails a code; no mail
-   server of ours). Add **Google** too if you like.
-3. Access -> Applications -> Add an application -> Self-hosted. Name `SNAFU staff`, session duration
-   1 week, and two destinations: `app.snafurally.com/staff` and `app.snafurally.com/api/staff`.
-4. Policy: **Allow**, Include **Everyone**. Anyone can then sign in with their email, but the app
-   gives them nothing unless they are on the scorer or scouter list, so adding a scouter on the admin
-   page is all it takes. (To lock it down further, include a list of emails instead; then every new
-   staff email must be added there as well.)
-5. Open the application again and copy its **Application Audience (AUD) Tag**.
+1. Pick a team name when Zero Trust first asks. Your team domain is then
+   `<team>.cloudflareaccess.com`. To see it later: Settings -> Team name and domain.
+2. Integrations -> Identity providers -> Add new identity provider -> **One-time PIN** (Cloudflare
+   emails a code; no mail server of ours). New accounts no longer get One-time PIN by default, so
+   add it. Add **Google** the same way if you like; it first needs an OAuth client in Google Cloud
+   with redirect URI `https://<team>.cloudflareaccess.com/cdn-cgi/access/callback`.
+3. Access controls -> Policies -> Add a policy. Name `SNAFU staff`, Action **Allow**, rule Include
+   **Everyone**. Anyone can then sign in with their email, but the app gives them nothing unless
+   they are on the scorer or scouter list, so adding a scouter on the admin page is all it takes.
+   (Cloudflare warns about Allow + Everyone; here it is on purpose. To lock it down further, Include
+   **Emails** with a list instead; then every new staff email must be added there as well.)
+4. Access controls -> Applications -> Create new application -> **Self-hosted and private** -> Add
+   public hostname. Name `SNAFU staff`, two destinations: pick the domain and type the path after
+   it, `app.snafurally.com/staff` and `app.snafurally.com/api/staff`. Session Duration 1 week. Under
+   Access policies pick the `SNAFU staff` policy from step 3. Create.
+5. Access controls -> Applications -> Edit on `SNAFU staff` -> Additional settings: copy the
+   **Application Audience (AUD) Tag**.
 
 **4. Fill in `wrangler.jsonc`** (top level):
 - `routes[0].pattern`: your host name, for example `app.snafurally.com`
