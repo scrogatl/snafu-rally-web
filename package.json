@@ -10,7 +10,7 @@
     "test:worker": "vitest run",
     "test:files": "node --test tests/files.test.mjs",
     "test:web": "node --test --test-concurrency=1 tests/web/*.test.mjs",
-    "check": "node --env-file-if-exists=deploy.env scripts/deploy-config.mjs && node scripts/check-config.mjs wrangler.deploy.jsonc",
+    "check": "node scripts/deploy-config.mjs && node scripts/check-config.mjs wrangler.deploy.jsonc",
     "deploy": "npm run check && wrangler d1 migrations apply snafu-rally --remote -c wrangler.deploy.jsonc --env= && node scripts/deploy.mjs",
     "export": "npm run check && node scripts/export.mjs"
   },
@@ -24,6 +24,7 @@
     "vitest": "^4.1.12",
     "wrangler": "^4.177.0"
   },
+  "engines": { "node": ">=22.19" },
   "private": true,
   "type": "module",
   "dependencies": {

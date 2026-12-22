@@ -29,7 +29,7 @@ computer (or in Workers Builds variables), which is never committed.
 ## Setup (once, about 30 minutes)
 
 You need a Cloudflare account, a domain on Cloudflare (bought through Cloudflare Registrar, or with
-its DNS moved to Cloudflare), Node 20 or later, and this repository on your computer. The examples
+its DNS moved to Cloudflare), Node 22.19 or later (Wrangler needs it; `.nvmrc` says 24, so with nvm run `nvm use`), and this repository on your computer. The examples
 use the host name `app.snafurally.com`; use your own.
 
 **1. Install and sign in**
