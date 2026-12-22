@@ -66,7 +66,7 @@ Pin exact versions in `package-lock.json`. No supabase-js, no Netlify, no CDN sc
   "test:setup": "playwright install chromium",
   "test": "npm run test:worker && npm run test:web",
   "test:worker": "vitest run",
-  "test:web": "node --test tests/web/*.test.mjs",
+  "test:web": "node --test --test-concurrency=1 tests/web/*.test.mjs",
   "check": "node scripts/check-config.mjs",
   "deploy": "node scripts/check-config.mjs && wrangler d1 migrations apply snafu-rally --remote && wrangler deploy",
   "export": "node scripts/export.mjs"

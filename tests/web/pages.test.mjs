@@ -60,7 +60,7 @@ const isText = (f) => /\.(m?js|ts|jsonc?|html|css|sql|md|toml|txt|csv|yml|yaml)$
 test('files: no secrets in the repository', () => {
   const bad = [
     [/-----BEGIN [A-Z ]*PRIVATE KEY-----/, 'private key'],
-    [/sb_secret_[A-Za-z0-9_-]{16,}/, 'Supabase secret key'],
+    [/\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/, 'signed token'],
     [/\b(sk|rk)_live_[0-9A-Za-z]{10,}/, 'live API key'],
     [/\bAKIA[0-9A-Z]{16}\b/, 'AWS key'],
     [/\bgh[pousr]_[0-9A-Za-z]{30,}/, 'GitHub token'],
@@ -71,21 +71,16 @@ test('files: no secrets in the repository', () => {
     let body;
     try { body = text(f); } catch { continue; }
     for (const [re, what] of bad) if (re.test(body)) found.push(`${f}: ${what}`);
-    // Signed tokens (JWTs): only the well-known public Supabase demo key may appear (old tests)
-    for (const m of body.matchAll(/\beyJ[A-Za-z0-9_-]{10,}\.(eyJ[A-Za-z0-9_-]{10,})\.[A-Za-z0-9_-]{10,}/g)) {
-      let claims = {};
-      try { claims = JSON.parse(Buffer.from(m[1], 'base64url').toString()); } catch { /* not JSON */ }
-      if (!(claims.iss === 'supabase-demo' && claims.role === 'anon')) found.push(`${f}: signed token`);
-    }
+
   }
   assert.deepEqual(found, []);
   assert.ok(!listed.includes('.dev.vars'), '.dev.vars is never committed');
 });
 
 test('files: every source file has the license line', () => {
-  // Files that step 6 removes (Supabase leftovers, old tests) and vendored code are left out.
-  const old = /^(supabase\/|web\/vendor\/|netlify\.toml$|scripts\/write-config\.mjs$|tests\/[^/]+\.mjs$|tests\/supabase_stubs\.sql$|\.claude\/)/;
-  const source = listed.filter((f) => !old.test(f) && /\.(ts|mjs|js|css|html|sql|jsonc)$|(^|\/)_headers$/.test(f));
+  // Vendored code keeps its own license.
+  const skip = /^(web\/vendor\/|\.claude\/)/;
+  const source = listed.filter((f) => !skip.test(f) && /\.(ts|mjs|js|css|html|sql|jsonc)$|(^|\/)_headers$/.test(f));
   assert.ok(source.length > 40, `found ${source.length} source files`);
   const missing = source.filter((f) => !text(f).split('\n').slice(0, 3).some((l) => l.includes('SPDX-License-Identifier: GPL-3.0-or-later')));
   assert.deepEqual(missing, []);

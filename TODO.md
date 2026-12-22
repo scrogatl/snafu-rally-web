@@ -1,9 +1,10 @@
 # To do later
 
-Notes for after the build steps in CLAUDE.md. Not started.
+Notes for after the build steps in CLAUDE.md. Not started. (Removing the Supabase build was done
+in step 6.)
 
-1. **Remove what is left of Supabase.** `supabase/`, `netlify.toml`, `scripts/write-config.mjs`, the
-   old tests, and any Supabase mention in README, SPEC or the pages (build step 6 covers part of this).
+1. **First real deploy and phone check** (SPEC 11, items 2-4): deploy to a fresh Cloudflare account
+   following the README, load `samples/`, and do the airplane-mode test on a real iPhone and Android.
 2. **Collapse long lists.** On `staff/admin.html` (riders) and `staff/bonuses.html` (bonuses), let a
    long list be collapsed and expanded, so the page is usable with 40 riders and many bonuses.
 3. **Add scorers from the admin page** (scouters can already be added there), or reorganize the staff

@@ -7,16 +7,16 @@ labels and sheet formulas.
 Full build spec (schema, routes, pages, tests, exact messages): `SPEC.md`. Keep it in step with
 the code when behavior changes. Setup steps for people: `README.md`.
 
-**Status on this branch:** the spec now describes a rebuild on Cloudflare (Workers + D1 + R2 +
-Access), built in steps. Done: step 1 (project files, `migrations/0001_initial.sql`, Worker core:
+**Status on this branch:** the rebuild on Cloudflare (Workers + D1 + R2 + Access) is built, in six
+steps, all done: step 1 (project files, `migrations/0001_initial.sql`, Worker core:
 route table, auth, errors, write guard, `check-config.mjs`), step 2 (every route in SPEC 5.3, with
 Worker tests per module; details the spec left open are in SPEC 5.9) and step 3 (pages in `web/` on
 the new API; each page's script is a same-origin `<page>.js` file because the CSP allows no inline
 scripts; `tests/seed.sql` holds local test data) and step 4 (`security.test.ts`; `vitest.config.ts` hands it SPEC.md,
 `web/_headers` and the Worker source as `TEST_*` bindings, since the tests run with no file system).
-Step 5 is done too (`tests/web/`: rider, staff, scout and pages test files against the real Worker).
-Next: step 6 (README, admin guide, remove Supabase). Notes for later are in `TODO.md`. The old tests no longer run from `npm test`. Remove `supabase/`, `netlify.toml`,
-`scripts/write-config.mjs` and the old tests once the new build replaces them.
+Step 5: `tests/web/` (rider, staff, scout and pages test files against the real Worker). Step 6: README
+(Cloudflare setup), `docs/admin-guide.md`, `scripts/export.mjs`, and the Supabase build removed.
+Not yet done: SPEC 11 items 2-4 (a real deploy and real phones). Notes for later are in `TODO.md`.
 
 ## Event profile (drives design choices)
 - About 40 riders, 10-hour rally, aimed at beginners. Keep the rider side dead simple.

@@ -17,10 +17,6 @@
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.13.1",
     "@cloudflare/workers-types": "^5.20261217.1",
-    "@electric-sql/pglite": "^0.5.16",
-    "@supabase/supabase-js": "2.45.4",
-    "esbuild": "^0.28.2",
-    "papaparse": "^5.4.1",
     "playwright": "^1.63.0",
     "typescript": "^7.1.2",
     "vitest": "^4.1.12",

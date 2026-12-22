@@ -25,40 +25,45 @@ Contents:
 | Person | Signs in with | Uses | Can |
 |---|---|---|---|
 | **Rider** | Nothing. A personal link opens their page. | `rider.html` | Send a photo for each bonus, see what they sent and (if you allow it) their score. |
-| **Scorer** | Emailed sign-in link | Review, Activity, Leader board | Approve or deny claims, add claims for riders, print rider summaries. |
-| **Admin** | Emailed sign-in link | Everything a scorer uses, plus Admin and Bonuses | Set up the event, riders, bonuses, combos, scouters and reference photos. |
-| **Scouter** | Emailed sign-in link | Scout | Before the rally: send reference photos for bonuses that still need one. |
+| **Scorer** | Their email (a code is emailed to them) | Review, Activity, Leader board | Approve or deny claims, add claims for riders, print rider summaries. |
+| **Admin** | Their email (a code is emailed to them) | Everything a scorer uses, plus Admin and Bonuses | Set up the event, riders, bonuses, combos, scouters and reference photos. |
+| **Scouter** | Their email (a code is emailed to them) | Scout | Before the rally: send reference photos for bonuses that still need one. |
 
-Pages (add them to the end of your site address, for example `https://your-site/admin.html`):
+Pages (add them to the end of the site address, for example `https://app.snafurally.com/staff/admin.html`).
+The home page links to all of them:
 
 | Page | Who | What it is for |
 |---|---|---|
-| `admin.html` | Admins | Event settings, riders and their links, scouters, deleting data |
-| `bonuses.html` | Admins | Bonuses, combos, reference photos, scouter photos to review |
-| `scorer.html` | Scorers and admins | Reviewing claims (the **Review** link) |
-| `activity.html` | Scorers and admins | Who has opened their link, the claim feed, scorer sign-ins |
+| `staff/admin.html` | Admins | Event settings, riders and their links, scouters, deleting data |
+| `staff/bonuses.html` | Admins | Bonuses, combos, reference photos, scouter photos to review |
+| `staff/scorer.html` | Scorers and admins | Reviewing claims (the **Review** link) |
+| `staff/activity.html` | Scorers and admins | Who has opened their link, the claim feed, staff sign-ins |
 | `leaderboard.html` | Anyone | The rider leader board |
-| `scout.html` | Scouters | Taking reference photos before the rally |
+| `staff/scout.html` | Scouters | Taking reference photos before the rally |
 | `rider.html?t=...` | One rider | That rider's own page (the link is their key) |
 
 ---
 
 ## 2. Signing in
 
-1. Open any staff page (for example `admin.html`).
-2. Type your email and tap **Email me a link**.
-3. Open the email and tap the link **on the same device and browser** you will use. The link signs in
-   that browser only.
+1. Open any staff page (for example `staff/admin.html`). A Cloudflare sign-in page comes up.
+2. Type your email and tap the button to get a code. (If Google sign-in is turned on, you can use that
+   instead.)
+3. Cloudflare emails you a short code. Type it on the sign-in page. The code works on any device, so
+   you can read the email on your phone and sign in on a laptop.
 
-You stay signed in on that browser until you tap **Sign out** in the menu bar.
+You stay signed in on that browser for a week, or until you tap **Sign out** in the menu bar. Sign in
+the day before the rally on the device you will use, so there is no waiting for an email on the day.
 
 **Becoming a scorer or admin.** Scorers and admins cannot be added from the pages, on purpose. Someone
-with access to the Supabase project adds them in Supabase -> SQL Editor:
+who runs the Cloudflare account adds them, either in the dashboard (Workers & Pages -> D1 ->
+`snafu-rally` -> Console) or from a computer with this project (`npx wrangler d1 execute snafu-rally
+--remote --command "..."`):
 
 ```sql
-insert into scorers (email, is_admin) values ('helper@example.com', false);   -- scorer
-insert into scorers (email, is_admin) values ('boss@example.com', true);      -- admin
-update scorers set is_admin = true where email = 'helper@example.com';        -- make a scorer an admin
+insert into scorers (email, is_admin) values ('helper@example.com', 0);   -- scorer
+insert into scorers (email, is_admin) values ('boss@example.com', 1);     -- admin
+update scorers set is_admin = 1 where email = 'helper@example.com';       -- make a scorer an admin
 ```
 
 Emails must be in lower case. Scouters are different: you add them yourself on the admin page
@@ -83,7 +88,7 @@ Open **Admin** and fill in the **Event** card, then **Save**:
   - **Score**: untick to hide each rider's score from them. This also hides the public leader board
     (scorers still see it). Useful if you announce results at a banquet.
   - **Approved / denied and deny reasons**: untick to hide results from riders. They then see every
-    bonus they sent as "Received", with no reasons. The database does the hiding, so riders cannot get
+    bonus they sent as "Received", with no reasons. The server does the hiding, so riders cannot get
     around it.
 
 ---
@@ -134,8 +139,8 @@ cannot be deleted (the page says so); delete its claims first if you really mean
 ## 5. Before the rally: reference photos and scouters
 
 A **reference photo** shows what a bonus should look like. Riders can tap **Show reference photo** on
-the bonus, and scorers see it next to the rider's photo when reviewing. Reference photos can be opened
-by anyone who has their link, so do not use photos of people.
+the bonus, and scorers see it next to the rider's photo when reviewing. A reference photo in use can be
+opened by anyone who has its link, so do not use photos of people.
 
 There are two ways to get them.
 
@@ -147,8 +152,8 @@ Bonuses tab -> **Edit** -> choose a file under **Reference photo** -> **Save**. 
 Scouters are volunteers who ride out before the rally and photograph each bonus.
 
 **Add scouters:** Admin page -> **Scouters** card -> **Add scouter** -> their email and name. Tell them:
-- open `scout.html` **on the phone they will take photos with**,
-- sign in with their email (the link must be opened on that phone),
+- open `staff/scout.html` **on the phone they will take photos with**,
+- sign in with their email (Cloudflare emails them a code to type in),
 - the **Needed** tab lists bonuses that still need a photo; tap one, take the photo, add a note if it
   helps (where they stood, what to look for), and tap **Send photo**,
 - with no signal, the photo stays on screen; tap Send again once back in coverage.
@@ -213,7 +218,7 @@ once; send them the new one. Their claims are kept.
 
 ## 7. Rally day: reviewing claims
 
-Open **Review** (`scorer.html`). Riders often send claims late, when they get signal back; that is
+Open **Review** (`staff/scorer.html`). Riders often send claims late, when they get signal back; that is
 normal.
 
 ### Pending tab
@@ -244,10 +249,10 @@ optional note and photo.
 
 ## 8. Rally day: keeping an eye on things
 
-- **Activity** (`activity.html`): tiles show how many riders opened their link, how many have sent a
-  claim, how many claims are waiting, and when the last one came in. The **Riders** tab highlights riders
-  who never opened their link (worth a phone call before the start). **Claim activity** is the full feed
-  of submissions and decisions. **Scorers** shows when each scorer last signed in.
+- **Activity** (`staff/activity.html`): tiles show how many riders opened their link, how many have sent
+  a claim, how many claims are waiting, and when the last one came in. The **Riders** tab highlights
+  riders who never opened their link (worth a phone call before the start). **Claim activity** is the
+  full feed of submissions and decisions. **Staff** shows when each scorer and admin was last seen.
 - **Leader board** (`leaderboard.html`): open to anyone, refreshes every 30 seconds. Hidden from the
   public if you turned off "Score" in the Event card.
 
@@ -262,6 +267,10 @@ optional note and photo.
 5. Print a **Rider summary** for each rider: Review -> **Rider summary** -> pick the rider -> **Print**. It
    lists every claim in the order sent with its result, the combos that counted, the score, and lines to
    sign. If anything is still pending, the sheet says the score may change.
+6. Ask whoever runs the Cloudflare account to save a copy of the database (`npm run export`), and
+   download the reference photo zip (Bonuses tab) if you want to keep the photos.
+7. If the account was switched to Workers Paid for the rally month, it can go back to Free afterwards.
+   Nothing is lost or paused on the free plan.
 
 ---
 
@@ -285,15 +294,16 @@ Pending and denied claims never count. A bonus counts once, however many times i
 | A rider says their link "is not valid" | They have an old link (someone tapped **New link**) or a typo. Send the link from the Riders table again. |
 | A rider lost their link or shared it | Admin -> Riders -> **New link**, then send them the new one. |
 | A rider "used all attempts" | Check their earlier photos on the Review page. If it should count, add it with **Add claim** -> Approve now. |
-| A rider says "No signal" | Their entry stays on screen. Tap **Submit** again once in coverage; it will not be sent twice. |
+| A rider says "No signal" | Their entry stays on screen. Tap **Submit** again once in coverage; it will not be sent twice. Picking the same photo again later is answered "Already received". |
 | A rider's photo will not upload | Ask them to try another photo, or to send it to staff another way and add it with **Add claim** (you can attach the photo). |
-| The sign-in email does not arrive | Check spam. The free Supabase plan only sends a few sign-in emails per hour; wait, or ask whoever runs Supabase to add an email (SMTP) service. Open the link on the same device. |
-| "Not on the scorer list" | Ask whoever runs Supabase to add the email in lower case (section 2). |
+| The sign-in code does not arrive | Check spam (it comes from Cloudflare). Ask for a new code. If Google sign-in is turned on, use that. |
+| "Your sign-in has expired" | Reload the page and sign in again (sessions last a week). |
+| "Not on the scorer list" | Ask whoever runs the Cloudflare account to add the email in lower case (section 2). |
 | "Not on the scouter list" | Add them on Admin -> Scouters, spelled exactly as they type it. |
 | A scouter sent a photo for a bonus that is already done | The app refuses it and tells them. Nothing to do. |
 | The admin or Bonuses page says it is for admins only | You are a scorer, not an admin (section 2). |
 | A bonus cannot be deleted | Riders have claimed it. That is on purpose, so scores are not lost. |
-| Everything is slow or will not load | On the free Supabase plan, a project that has been idle for a week is paused. Resume it from the Supabase dashboard; nothing is lost. |
+| Everything stops working during the rally | On the Workers Free plan a busy day can hit a daily limit, and the app stops until midnight UTC. Switch the account to Workers Paid for the rally month (section 13). |
 
 ---
 
@@ -309,7 +319,7 @@ for (for example `DELETE ALL CLAIMS`), and tap the red button. **This cannot be 
 | All bonuses | Every bonus, combo, claim and scouter photo record | Riders |
 | All combos | Which bonuses make up each combo | The combo bonuses themselves |
 
-Photo files stay in storage; whoever runs Supabase can empty the buckets if needed.
+Photo files stay in the R2 photo bucket; whoever runs the Cloudflare account can empty it if needed.
 
 A good order for a test run: set up everything, have a few people try it, then **Delete -> All claims**
 before the real event. Riders, links and bonuses stay as they are.
@@ -319,7 +329,8 @@ before the real event. Riders, links and bonuses stay as they are.
 ## 13. Checklist
 
 **Weeks before**
-- [ ] Scorers and admins added in Supabase (section 2)
+- [ ] Cloudflare account on Workers Paid for the rally month
+- [ ] Scorers and admins added (section 2)
 - [ ] Event name, attempts, rider page settings saved (section 3)
 - [ ] Bonuses imported, then combos (section 4)
 - [ ] Scouters added and told how to use the scout page (section 5)
@@ -329,10 +340,12 @@ before the real event. Riders, links and bonuses stay as they are.
 - [ ] Riders imported; links downloaded and sent (section 6)
 - [ ] A test claim sent and approved, then **Delete -> All claims** (section 12)
 - [ ] Activity -> Riders checked: chase riders who never opened their link
+- [ ] Every scorer and admin signed in on the device they will use (the sign-in lasts a week)
 
 **Rally day**
 - [ ] **Claims open** is ticked
-- [ ] Scorers signed in on the devices they will use
+- [ ] Riders told: with no signal, take the photo anyway and submit when back in coverage; tapping
+      Submit twice is fine
 - [ ] Review page open, Pending tab watched
 
 **Finish**
@@ -340,3 +353,4 @@ before the real event. Riders, links and bonuses stay as they are.
 - [ ] Pending tab empty, penalties added
 - [ ] Scores and results shown again (if hidden)
 - [ ] Rider summaries printed, leader board announced
+- [ ] Database exported, reference photo zip downloaded (section 9)
