@@ -95,7 +95,9 @@ says `Config looks ready to deploy.`, or names the value that is missing or look
 npm run deploy
 ```
 This runs the check, applies any new database migrations and deploys the Worker, all with
-`wrangler.deploy.jsonc`. Running it again is harmless: migrations already applied are skipped.
+`wrangler.deploy.jsonc`. Each deploy is labelled with the git commit (branch, short id and subject,
+and "plus uncommitted changes" if you had any), so the Worker's **Deployments** tab in the Cloudflare
+dashboard shows which commit is live. Commit before deploying to keep that label exact. Running it again is harmless: migrations already applied are skipped.
 
 **6. Add the first admin.** The first admin is added with SQL (nobody can make themselves a scorer
 from the pages). After that, admins add more scorers and admins on the admin page. Use a lower case
