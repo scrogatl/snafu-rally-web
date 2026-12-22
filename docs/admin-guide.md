@@ -30,7 +30,8 @@ Contents:
 | **Scouter** | Their email (a code is emailed to them) | Scout | Before the rally: send reference photos for bonuses that still need one. |
 
 Pages (add them to the end of the site address, for example `https://app.snafurally.com/staff/admin.html`).
-The home page links to all of them:
+The home page, `https://app.snafurally.com/`, shows the rally picture, tells riders to use their
+personal link, and links to the leader board and every staff page:
 
 | Page | Who | What it is for |
 |---|---|---|
@@ -41,6 +42,10 @@ The home page links to all of them:
 | `leaderboard.html` | Anyone | The rider leader board |
 | `staff/scout.html` | Scouters | Taking reference photos before the rally |
 | `rider.html?t=...` | One rider | That rider's own page (the link is their key) |
+
+If someone opens an address that does not exist (most often a rider link that was cut short when it
+was copied), the app sends them to the home page with a message saying so, instead of an error page.
+Their rider link is never shown in the address there.
 
 ---
 
@@ -148,9 +153,11 @@ Bonuses tab -> **Edit** -> choose a file under **Reference photo** -> **Save**. 
 ### Let scouters collect them
 Scouters are volunteers who ride out before the rally and photograph each bonus.
 
-**Add scouters:** Admin page -> **Scouters** card -> **Add scouter** -> their email and name. Tell them:
+**Add scouters:** Admin page -> **Scouters** card -> **Add scouter** -> their email and name. The app
+does not email them: adding them only puts them on the list, so send them a message yourself. Tell them:
 - open `staff/scout.html` **on the phone they will take photos with**,
-- sign in with their email (Cloudflare emails them a code to type in),
+- sign in with the same email you added (Cloudflare emails them a code to type in; with another
+  email they get in but see "not on the scouter list"),
 - the **Needed** tab lists bonuses that still need a photo; tap one, take the photo, add a note if it
   helps (where they stood, what to look for), and tap **Send photo**,
 - with no signal, the photo stays on screen; tap Send again once back in coverage.
@@ -211,6 +218,10 @@ with it can send bonuses as that rider, so send it only to them.
 - Ask riders to open the link before the rally and add it to their home screen. The Activity page
   shows who has opened theirs (section 8).
 
+Links are long. If a rider ends up on the home page with "That page does not exist", the link was
+cut short when it was copied or typed: send it again, ideally as a tap-able link rather than text to
+retype.
+
 **A rider lost their link, or shared it:** tap **New link** on their row. The old link stops working at
 once; send them the new one. Their claims are kept.
 
@@ -267,7 +278,8 @@ optional note and photo.
 5. Print a **Rider summary** for each rider: Review -> **Rider summary** -> pick the rider -> **Print**. It
    lists every claim in the order sent with its result, the combos that counted, the score, and lines to
    sign. If anything is still pending, the sheet says the score may change.
-6. Ask whoever runs the Cloudflare account to save a copy of the database (`npm run export`), and
+6. Ask whoever runs the Cloudflare account to save a copy of the database (`npm run export`, on the
+   computer that has the app's `deploy.env` file; see the README), and
    download the reference photo zip (Bonuses tab) if you want to keep the photos.
 7. If the account was switched to Workers Paid for the rally month, it can go back to Free afterwards.
    Nothing is lost or paused on the free plan.
@@ -291,6 +303,9 @@ Pending and denied claims never count. A bonus counts once, however many times i
 
 | Problem | What to do |
 |---|---|
+| A rider ends up on the home page with "That page does not exist" | Their link was cut short or mistyped. Send the link from the Riders table again (section 6). |
+| Someone lands on the home page with "Please sign in to use the staff pages" | Open the staff page again from the home page and sign in. |
+| The home page says "Something went wrong on the server" | Wait a minute and try again. If it keeps happening, tell whoever runs the Cloudflare account. |
 | A rider says their link "is not valid" | They have an old link (someone tapped **New link**) or a typo. Send the link from the Riders table again. |
 | A rider lost their link or shared it | Admin -> Riders -> **New link**, then send them the new one. |
 | A rider "used all attempts" | Check their earlier photos on the Review page. If it should count, add it with **Add claim** -> Approve now. |
