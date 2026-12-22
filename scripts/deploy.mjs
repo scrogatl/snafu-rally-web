@@ -42,7 +42,8 @@ function gitInfo() {
 const isMain = import.meta.url === `file://${process.argv[1]}`;
 if (isMain) {
   const info = gitInfo();
-  const args = ['wrangler', 'deploy', '-c', 'wrangler.deploy.jsonc', ...process.argv.slice(2)];
+  // --env= names the top level (production): the file also has env.dev.
+  const args = ['wrangler', 'deploy', '-c', 'wrangler.deploy.jsonc', '--env=', ...process.argv.slice(2)];
   if (info) {
     const { tag, message } = versionLabel(info);
     args.push('--tag', tag, '--message', message);

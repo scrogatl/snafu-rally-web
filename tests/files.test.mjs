@@ -100,6 +100,11 @@ test('files: check-config refuses placeholders and dev sign-in, accepts a filled
   dev.vars.ALLOW_DEV_LOGIN = 'true';
   assert.match(checkConfig(dev).join('\n'), /ALLOW_DEV_LOGIN must not be set outside env.dev/);
 
+  const logs = structuredClone(filled);
+  logs.observability = { ...logs.observability, redact_query_string: false };
+  assert.match(checkConfig(logs).join('\n'), /redact_query_string must not be false/);
+  assert.equal(config.observability.redact_query_string, true, 'the committed config redacts query strings');
+
   const jwks = structuredClone(filled);
   jwks.vars.ACCESS_JWKS = '{}';
   assert.match(checkConfig(jwks).join('\n'), /ACCESS_JWKS is for tests only/);

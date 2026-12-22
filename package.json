@@ -11,7 +11,7 @@
     "test:files": "node --test tests/files.test.mjs",
     "test:web": "node --test --test-concurrency=1 tests/web/*.test.mjs",
     "check": "node --env-file-if-exists=deploy.env scripts/deploy-config.mjs && node scripts/check-config.mjs wrangler.deploy.jsonc",
-    "deploy": "npm run check && wrangler d1 migrations apply snafu-rally --remote -c wrangler.deploy.jsonc && node scripts/deploy.mjs",
+    "deploy": "npm run check && wrangler d1 migrations apply snafu-rally --remote -c wrangler.deploy.jsonc --env= && node scripts/deploy.mjs",
     "export": "npm run check && node scripts/export.mjs"
   },
   "author": "",
@@ -22,7 +22,7 @@
     "playwright": "^1.63.0",
     "typescript": "^7.1.2",
     "vitest": "^4.1.12",
-    "wrangler": "^4.176.1"
+    "wrangler": "^4.177.0"
   },
   "private": true,
   "type": "module",
