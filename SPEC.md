@@ -704,7 +704,7 @@ consideration in section 10.)
 - `online` event while a draft is unsent: `Signal is back - you can submit now.`
 
 ### 6.4 `index.html` (landing page)
-Title and heading "Snafu Rally" (HTML text, not part of the picture), "Bonus claims and scoring",
+Title and heading "SNAFU Rally" (HTML text, not part of the picture), "Bonus claims and scoring",
 over the picture `web/img/splash.jpg` (a CSS background; on wide screens the picture fills the left
 side and the cards sit on the right). An error message (below) shows under the title. A Riders card (open the personal link
 the staff sent; ask staff to send it again if lost) with a Leader board button, and a Rally staff
@@ -901,7 +901,11 @@ the last table and adds `No signal - last updated <ago>.`
 
 ### 6.10 `styles.css`
 CSS variables with light and `prefers-color-scheme: dark` palettes (bg, card, text, muted, line,
-accent, ok/warn/err + backgrounds, info-bg). `[hidden] { display:none !important }`. System font 16px.
+accent, ok/warn/err + backgrounds, info-bg, veil). Every page has the rally picture as a background:
+`web/img/bg.jpg` (400 px wide, at most 40 KB, since riders load it on poor signal) on a fixed
+`body::before` layer under a `--veil` colour, so text stays easy to read; none when printing. The
+landing page also shows the full `web/img/splash.jpg` (6.4). `web/_headers` lets browsers keep
+`/img/*` for a year (`immutable`): a changed picture gets a new file name. `[hidden] { display:none !important }`. System font 16px.
 `main` max-width 860px. Classes: `.card`, `.stack`, `.row`, `.grow`, `.muted`, `.msg` (+ `.ok/.error/.warn`),
 `.badge` (+ `.approved/.pending/.denied/.received/.draft`), `.list`, `.bonus-btn`,
 `.bonus-code` (monospace bold), `.photo-preview`, `.claim` (140px grid, single column under 520px),

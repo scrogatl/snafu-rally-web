@@ -141,7 +141,7 @@ describe('landing page and missing pages', () => {
   it('/ serves the landing page', async () => {
     const res = await call('/');
     expect(res.status).toBe(200);
-    expect(await res.text()).toContain('<h1>Snafu Rally</h1>');
+    expect(await res.text()).toContain('<h1>SNAFU Rally</h1>');
   });
 
   it('a page that does not exist goes to the landing page, without the path or its query', async () => {

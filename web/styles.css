@@ -4,6 +4,7 @@
   --accent: #1d5fd1; --accent-text: #ffffff;
   --ok: #17803d; --ok-bg: #e5f5eb; --warn: #9a5b00; --warn-bg: #fff3dc;
   --err: #b42318; --err-bg: #fdecea; --info-bg: #e8f0fd;
+  --veil: rgba(246, 247, 249, 0.82);
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -12,6 +13,7 @@
     --accent: #6ea0ff; --accent-text: #0d1117;
     --ok: #5fd38b; --ok-bg: #173323; --warn: #f0b45a; --warn-bg: #3a2c12;
     --err: #ff8a80; --err-bg: #3d1d1b; --info-bg: #1b2a44;
+    --veil: rgba(18, 21, 26, 0.86);
     color-scheme: dark;
   }
 }
@@ -20,6 +22,12 @@
 body {
   margin: 0; background: var(--bg); color: var(--text);
   font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+/* Every page: the rally picture, small (web/img/bg.jpg, 400 px, about 24 KB) and veiled so text stays
+   easy to read. A fixed layer rather than background-attachment: fixed, which iPhones ignore. */
+body::before {
+  content: ""; position: fixed; inset: 0; z-index: -1;
+  background: linear-gradient(var(--veil), var(--veil)), url("img/bg.jpg") center 70% / cover no-repeat;
 }
 main { max-width: 860px; margin: 0 auto; padding: 16px; }
 h1 { font-size: 1.4rem; margin: 0 0 4px; }
@@ -147,6 +155,7 @@ table.summary tr.denied td { color: var(--muted); }
 @media print {
   :root { --bg: #fff; --card: #fff; --text: #000; --muted: #444; --line: #999; color-scheme: light; }
   body { background: #fff; color: #000; font-size: 12pt; }
+  body::before { display: none; }
   main, main.wide { max-width: none; padding: 0; }
   .nav, .tabs, .no-print, h1, #msg, dialog { display: none !important; }
   .card { border: none; padding: 0; margin: 0; }

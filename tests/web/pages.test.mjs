@@ -53,7 +53,7 @@ test('leader board: public table; a scorer gets the nav; hidden -> info and no t
 test('smoke: landing page: missing pages land here with a message; the address is cleaned; odd codes show fixed text', async () => {
   const { page, errors } = await newPage();
   await page.goto('/');
-  await page.getByRole('heading', { name: 'Snafu Rally' }).waitFor();
+  await page.getByRole('heading', { name: 'SNAFU Rally' }).waitFor();
   assert.equal(await page.isVisible('#error'), false, 'no message on a plain visit');
   assert.equal(await page.isVisible('#dev'), true, 'dev sign-in on localhost');
 
