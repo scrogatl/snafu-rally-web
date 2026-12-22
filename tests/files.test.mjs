@@ -7,6 +7,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { parseJsonc, checkConfig } from '../scripts/check-config.mjs';
 import { fillConfig } from '../scripts/deploy-config.mjs';
+import { versionLabel } from '../scripts/deploy.mjs';
 
 const root = new URL('..', import.meta.url);
 const text = (path) => readFileSync(new URL(path, root), 'utf8');
@@ -139,4 +140,15 @@ test('files: pictures stay small for riders on poor signal, and phones keep them
   assert.match(text('web/styles.css'), /url\("img\/bg\.jpg"\)/, 'staff and public pages use the small picture');
   assert.match(text('web/rider.html'), /<body class="no-picture">/, 'the rider page goes without it');
   assert.match(text('web/_headers'), /^\/img\/\*\n\s+Cache-Control: public, max-age=31536000, immutable$/m);
+});
+
+test('files: a deploy is labelled with its git commit, and says when there were uncommitted changes', () => {
+  assert.deepEqual(versionLabel({ branch: 'main', sha: '828888a', subject: 'Rider page: a leader board link', dirty: false }),
+    { tag: '828888a', message: 'main 828888a Rider page: a leader board link' });
+  const dirty = versionLabel({ branch: 'main', sha: '828888a', subject: 'x', dirty: true });
+  assert.deepEqual(dirty, { tag: '828888a-dirty', message: 'main 828888a x (plus uncommitted changes)' });
+  const long = versionLabel({ branch: 'main', sha: '828888a', subject: 'word '.repeat(40), dirty: true });
+  assert.ok(long.message.length <= 100, `message is ${long.message.length} characters`);
+  assert.match(long.message, /\.\.\. \(plus uncommitted changes\)$/);
+  assert.match(text('package.json'), /"deploy": "[^"]*node scripts\/deploy\.mjs"/);
 });

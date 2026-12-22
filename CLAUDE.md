@@ -112,7 +112,7 @@ npm run test:files   # file checks, plain Node, no server (tests/files.test.mjs)
 npm run test:web     # all browser tests against wrangler dev on port 8788
 npm run dev          # local app at http://localhost:8787 (local D1 and R2 in .wrangler/)
 npm run check        # fill deploy.env values into wrangler.deploy.jsonc; ready to deploy?
-npm run deploy       # check, apply migrations to the remote D1, deploy the Worker
+npm run deploy       # check, apply migrations to the remote D1, deploy labelled with the git commit
 npm run export       # D1 export to backups/ after a rally
 ```
 Local staff sign-in: on `localhost`, `index.html` shows a Dev sign-in box (cookie `rally_dev_email`);

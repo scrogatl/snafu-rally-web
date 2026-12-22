@@ -70,7 +70,7 @@ Pin exact versions in `package-lock.json`. No supabase-js, no Netlify, no CDN sc
   "test:files": "node --test tests/files.test.mjs",
   "test:web": "node --test --test-concurrency=1 tests/web/*.test.mjs",
   "check": "node --env-file-if-exists=deploy.env scripts/deploy-config.mjs && node scripts/check-config.mjs wrangler.deploy.jsonc",
-  "deploy": "npm run check && wrangler d1 migrations apply snafu-rally --remote -c wrangler.deploy.jsonc && wrangler deploy -c wrangler.deploy.jsonc",
+  "deploy": "npm run check && wrangler d1 migrations apply snafu-rally --remote -c wrangler.deploy.jsonc && node scripts/deploy.mjs",
   "export": "npm run check && node scripts/export.mjs"
 }
 ```
@@ -112,6 +112,7 @@ worker/scorer.ts           claims list/decide/add, rider summary, activity, staf
 worker/admin.ts            settings, riders, bonuses, combos, imports, deletes, bonus photos
 worker/scout.ts            scouter session/submit/leader board, candidate review (section 12)
 scripts/deploy-config.mjs  fills the placeholders from deploy.env or build variables (section 7.4)
+scripts/deploy.mjs         wrangler deploy labelled with the git commit (section 7.4)
 scripts/check-config.mjs   refuses to deploy with placeholders or dev sign-in on (section 7.4)
 scripts/export.mjs         D1 export to backups/ after a rally (section 7.6)
 samples/rider-master.csv   Rider Number,Name,Email
@@ -1010,6 +1011,12 @@ R2 free storage (10 GB) holds many rallies of 1600 px photos; reading photos cos
 the variable. Locally the values are in `deploy.env`; on Workers Builds they are build variables.
 `deploy.env` and `wrangler.deploy.jsonc` are in `.gitignore`. Every remote Wrangler command uses
 `-c wrangler.deploy.jsonc`.
+
+The last step, `scripts/deploy.mjs`, runs `wrangler deploy -c wrangler.deploy.jsonc` with the git
+commit as the version's `--tag` (short id, `-dirty` added when tracked files have uncommitted changes)
+and `--message` (`<branch> <short id> <subject>`, plus ` (plus uncommitted changes)` when dirty; at
+most 100 characters), so the dashboard's Deployments tab shows which commit is live. On Workers Builds
+the branch comes from `WORKERS_CI_BRANCH`. Outside a git checkout it deploys with no label.
 
 `check-config.mjs` then reads `wrangler.deploy.jsonc` (comments stripped). Exit 1 with a plain
 message naming the field when:
