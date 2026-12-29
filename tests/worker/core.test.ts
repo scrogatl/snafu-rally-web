@@ -132,6 +132,16 @@ describe('staff pages', () => {
     expect(res.headers.get('Cache-Control')).toBe('no-store');
   });
 
+  it('/staff, /staff/ and /staff/index.html show the staff menu, behind the sign-in', async () => {
+    for (const path of ['/staff', '/staff/', '/staff/index.html']) {
+      expect(splash(await call(path, { host: 'app.snafurally.com' })), path).toEqual([302, '/?error=sign-in']);
+      const res = await call(path, { as: SCORER });
+      expect(res.status, path).toBe(200);
+      expect(res.headers.get('Content-Security-Policy'), path).toMatch(/default-src 'self'/);
+      expect(await res.text(), path).toContain('<a href="/staff/scorer.html">Scorer review</a>');
+    }
+  });
+
   it('a staff page that does not exist goes to the landing page', async () => {
     expect(splash(await call('/staff/no-such-page.html', { as: SCORER }))).toEqual([302, '/?error=not-found']);
   });
@@ -145,8 +155,8 @@ describe('landing page and missing pages', () => {
   });
 
   it('a page that does not exist goes to the landing page, without the path or its query', async () => {
-    for (const path of ['/no-such-page.html', '/rider?t=secret-token', '/staff']) {
-      const res = await call(path, { as: path === '/staff' ? SCORER : undefined });
+    for (const path of ['/no-such-page.html', '/rider?t=secret-token']) {
+      const res = await call(path);
       expect(splash(res), path).toEqual([302, '/?error=not-found']);
     }
   });

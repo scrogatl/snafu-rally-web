@@ -13,6 +13,7 @@ Cloudflare Access for staff sign-in.
 |---|---|---|
 | `/` | Anyone | Landing page: what riders do, the leader board, links to the staff pages. A missing page or a page error comes back here with a message. |
 | `rider.html?t=<token>` | Rider | Bonus list, score, send a photo. No sign-in; the link is the key. |
+| `staff/` | Staff | Staff menu: the rally picture and links to the staff pages (Access often brings you back here after sign-in). |
 | `staff/scorer.html` | Scorer | Approve or deny claims (cards or a sortable table), compare with the reference photo, add claims and penalties, print a rider summary. |
 | `staff/activity.html` | Scorer | Claim feed, which riders have opened their link, staff last seen. |
 | `staff/admin.html` | Admin | Event settings, rider CSV import, riders and their links, scouters, delete all. |

@@ -35,6 +35,7 @@ personal link, and links to the leader board and every staff page:
 
 | Page | Who | What it is for |
 |---|---|---|
+| `staff/` | All staff | The staff menu: the rally picture and links to the staff pages below |
 | `staff/admin.html` | Admins | Event settings, riders and their links, scouters, deleting data |
 | `staff/bonuses.html` | Admins | Bonuses, combos, reference photos, scouter photos to review |
 | `staff/scorer.html` | Scorers and admins | Reviewing claims (the **Review** link) |

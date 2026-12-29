@@ -125,6 +125,7 @@ web/styles.css
 web/index.html             landing
 web/rider.html             riders (public; token in the link)
 web/leaderboard.html       public leader board
+web/staff/index.html       staff menu (also served at /staff and /staff/): the picture and links to the staff pages
 web/staff/scorer.html      claim review (cards / table, claim dialog with reference photo)
 web/staff/activity.html    claim feed, riders last seen, staff last seen
 web/staff/admin.html       admins: settings, rider import, riders, scouters, deletes
@@ -287,7 +288,8 @@ Views hold no access rules (SQLite has none). Who may read what is decided by th
   a static file from `web/` (7.1). `/` serves `index.html` (with `html_handling: "none"` the asset
   server would answer 404).
 - `/staff/*` (pages): the Worker checks the Access token (5.2) and then serves the file from the
-  `ASSETS` binding. No token: a GET or HEAD is redirected (302) to `/?error=sign-in`; any other method
+  `ASSETS` binding; `/staff` and `/staff/` serve `staff/index.html` (the staff menu, so the bare
+  address Access sends people back to is not a missing page). No token: a GET or HEAD is redirected (302) to `/?error=sign-in`; any other method
   gets the 401 text `Sign in required. Open this page again to sign in.`
 - **Missing pages and page errors** go to the landing page (6.4): a GET or HEAD for a page path
   (anything but `/api`, `/photos` and the paths under them) that has no file in `web/` is redirected (302, `no-store`)
