@@ -162,8 +162,11 @@ export async function staffPhoto(ctx: Ctx) {
   if (path.startsWith('claims/') && staff.isScorer) {
     ok = !!(await first(ctx.env.DB, 'select 1 as ok from claims where photo_path = ?', path));
   } else if (path.startsWith('scout/')) {
-    const c = await first<{ submitted_by: string }>(ctx.env.DB, 'select submitted_by from ref_candidates where photo_path = ?', path);
-    ok = !!c && (staff.isAdmin || (staff.isScouter && c.submitted_by === staff.email));
+    // Scouters see every photo in a bonus's pool (waiting or approved), and their own of any status.
+    const c = await first<{ submitted_by: string; status: string }>(
+      ctx.env.DB, 'select submitted_by, status from ref_candidates where photo_path = ?', path);
+    const inPool = !!c && (c.status === 'pending' || c.status === 'approved');
+    ok = !!c && (staff.isAdmin || (staff.isScouter && (inPool || c.submitted_by === staff.email)));
   }
   if (!ok) throw new RuleError(404, MSG_PHOTO_NOT_FOUND);
   return serve(ctx.env, path, 'private');
@@ -179,7 +182,7 @@ export async function bonuses(ctx: Ctx) {
   const [rows, members, waiting] = await Promise.all([
     all<Row & { code: string; points: number; ref_photo_path: string | null }>(
       ctx.env.DB,
-      `select code, name, points, description, sort_order, ref_photo_path
+      `select code, name, points, description, lat, lon, sort_order, ref_photo_path
          from bonuses order by sort_order is null, sort_order, code`,
     ),
     all<{ combo_code: string; member_code: string }>(ctx.env.DB, 'select combo_code, member_code from combo_members order by member_code'),

@@ -13,7 +13,19 @@ describe('settings', () => {
   it('saves and checks the settings', async () => {
     const save = (b: any) => admin('/api/staff/settings', b, 'PUT');
     const ok = { event_name: ' Spring Run ', max_attempts: '5', claims_open: false, rider_sees_score: true, rider_sees_status: false };
-    expect((await save(ok)).data).toEqual({ event_name: 'Spring Run', max_attempts: 5, claims_open: false, rider_sees_score: true, rider_sees_status: false });
+    expect((await save(ok)).data).toEqual({
+      event_name: 'Spring Run', max_attempts: 5, claims_open: false, rider_sees_score: true, rider_sees_status: false,
+      max_ref_photos: 5, public_leaderboard: true,
+    });
+    // The photo limit and the public board are saved apart from the rider score.
+    expect((await save({ ...ok, max_ref_photos: '8', public_leaderboard: false })).data).toMatchObject({
+      rider_sees_score: true, max_ref_photos: 8, public_leaderboard: false,
+    });
+    // Left out: kept as they are.
+    expect((await save(ok)).data).toMatchObject({ max_ref_photos: 8, public_leaderboard: false });
+    for (const bad of [0, 21, 1.5, 'x']) {
+      expect((await save({ ...ok, max_ref_photos: bad })).data.error).toBe('Photos per bonus must be a whole number from 1 to 20.');
+    }
     expect((await save({ ...ok, event_name: ' ' })).data.error).toBe('Enter an event name.');
     for (const bad of [0, 11, 2.5, 'x']) {
       expect((await save({ ...ok, max_attempts: bad })).data.error).toBe('Attempts allowed must be a whole number from 1 to 10.');
@@ -124,6 +136,42 @@ describe('bonuses', () => {
     expect(ok.data).toEqual({ imported: 2 });
     const rows = (await env.DB.prepare("select code, points, sort_order from bonuses where code in ('QRST', 'ABCD') order by sort_order").all()).results;
     expect(rows).toEqual([{ code: 'QRST', points: 5, sort_order: 1 }, { code: 'ABCD', points: 120, sort_order: 2 }]);
+  });
+
+  it('keeps a location as a checked pair on add and edit', async () => {
+    const add = (b: any) => admin('/api/staff/admin/bonuses', { code: 'QRST', points: 5, ...b });
+    const LAT = 'Latitude must be from -90 to 90, like 31.99015 or N31 59.409.';
+    expect((await add({ lat: '91', lon: '0' })).data.error).toBe(LAT);
+    expect((await add({ lat: '45', lon: '-181' })).data.error).toBe('Longitude must be from -180 to 180, like -81.0854 or W081 05.123.');
+    expect((await add({ lat: 'north', lon: '1' })).data.error).toBe(LAT);
+    expect((await add({ lat: 'E31 59.409', lon: '1' })).data.error).toBe(LAT);
+    expect((await add({ lat: '45', lon: '' })).data.error).toBe('Enter both latitude and longitude, or neither.');
+    expect((await add({ lat: ' 44.2601 ', lon: -72.5754 })).data).toMatchObject({ lat: 44.2601, lon: -72.5754 });
+    // Degrees and minutes, as GPS units and rally books write them
+    const dm = await admin('/api/staff/admin/bonuses/QRST', { points: 5, lat: "N31\u00b0 59.409'", lon: "W081\u00b0 05.123'" }, 'PUT');
+    expect(dm.data).toMatchObject({ lat: 31.99015, lon: -81.085383 });
+    const e = await admin('/api/staff/admin/bonuses/QRST', { points: 5, lat: '', lon: '' }, 'PUT');
+    expect(e.data).toMatchObject({ lat: null, lon: null });
+  });
+
+  it('imports a location; blank name, description or location keep what the bonus has', async () => {
+    await env.DB.prepare("update bonuses set lat = 1.5, lon = 2.5 where code = 'ABCD'").run();
+    const bad = await admin('/api/staff/admin/import/bonuses', { rows: [
+      { code: 'QRST', points: '1', lat: '99', lon: '1' }, { code: 'QRSU', points: '1', lat: '', lon: '7' },
+    ] });
+    expect(bad.data.error).toBe(
+      'Row 2: latitude must be from -90 to 90, like 31.99015 or N31 59.409\nRow 3: enter both latitude and longitude, or neither',
+    );
+    const ok = await admin('/api/staff/admin/import/bonuses', { rows: [
+      { code: 'ABCD', points: '100', name: '', description: null, lat: '', lon: '' },
+      { code: 'WXYZ', points: '50', name: 'Bridge', lat: "N44\u00b0 06'", lon: "W072\u00b0 12'" },
+      { code: 'QRST', points: '5' },
+    ] });
+    expect(ok.data).toEqual({ imported: 3 });
+    const row = (code: string) => env.DB.prepare('select name, description, lat, lon from bonuses where code = ?').bind(code).first<any>();
+    expect(await row('ABCD')).toEqual({ name: 'Old mill', description: 'Photo of the water wheel with your rally flag', lat: 1.5, lon: 2.5 });
+    expect(await row('WXYZ')).toMatchObject({ name: 'Bridge', lat: 44.1, lon: -72.2 });
+    expect(await row('QRST')).toEqual({ name: null, description: null, lat: null, lon: null });
   });
 });
 

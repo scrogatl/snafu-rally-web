@@ -16,47 +16,73 @@ const PHOTO_BONUS = 'b.points >= 0 and not exists (select 1 from combo_members m
 
 // ---- Scouter session ---------------------------------------------------------------------------
 
+// Photos in a bonus's pool: waiting plus the approved one. The pool limit counts these.
+export const IN_POOL = "status in ('pending', 'approved')";
+
+// How a sender is named to other scouters (never their email). Admin uploads from someone who is
+// not on the scouter list show as 'Rally admin'.
+const SENDER_NAME = "coalesce((select s.name from scouters s where s.email = c.submitted_by), 'Rally admin')";
+
 export async function scoutSession(ctx: Ctx) {
   const me = ctx.staff!;
   const db = ctx.env.DB;
-  const [s, bonuses, waiting, mine] = await Promise.all([
+  const [s, bonuses, photos] = await Promise.all([
     getSettings(ctx.env),
-    all<{ code: string; name: string | null; points: number; description: string | null; ref_photo_path: string | null }>(
+    all<{
+      code: string; name: string | null; points: number; description: string | null;
+      lat: number | null; lon: number | null; ref_photo_path: string | null;
+    }>(
       db,
-      `select b.code, b.name, b.points, b.description, b.ref_photo_path from bonuses b
+      `select b.code, b.name, b.points, b.description, b.lat, b.lon, b.ref_photo_path from bonuses b
         where ${PHOTO_BONUS} order by b.sort_order is null, b.sort_order, b.code`,
     ),
-    all<{ bonus_code: string; n: number }>(
+    // Everyone's photos in the pool, plus this scouter's own rejected or closed ones.
+    all<{
+      bonus_code: string; status: string; submitted_at: string; photo_path: string; reason: string | null;
+      sender: string; mine: number;
+    }>(
       db,
-      "select bonus_code, count(*) as n from ref_candidates where status = 'pending' group by bonus_code",
-    ),
-    all<{ bonus_code: string; status: string; submitted_at: string; photo_path: string; reason: string | null }>(
-      db,
-      `select bonus_code, status, submitted_at, photo_path, reason from ref_candidates
-        where submitted_by = ? order by submitted_at desc, id desc`,
+      `select c.bonus_code, c.status, c.submitted_at, c.photo_path, c.reason, ${SENDER_NAME} as sender,
+              (c.submitted_by = ?1) as mine
+         from ref_candidates c
+        where c.${IN_POOL} or c.submitted_by = ?1
+        order by c.status = 'approved' desc, c.submitted_at desc, c.id desc`,
       me.email,
     ),
   ]);
-  const waitingBy = new Map(waiting.map((w) => [w.bonus_code, w.n]));
   return {
     event_name: s.event_name,
     me: { email: me.email, name: me.scouterName },
-    bonuses: bonuses.map((b) => ({
-      code: b.code,
-      name: b.name,
-      points: b.points,
-      description: b.description,
-      done: !!b.ref_photo_path,
-      ref_photo: refUrl(b.ref_photo_path),
-      waiting: waitingBy.get(b.code) || 0,
-      mine: mine
-        .filter((c) => c.bonus_code === b.code)
-        .map((c) => ({ status: c.status, submitted_at: c.submitted_at, photo_url: staffPhotoUrl(c.photo_path), reason: c.reason })),
-    })),
+    max_photos: s.max_ref_photos,
+    bonuses: bonuses.map((b) => {
+      const list = photos.filter((c) => c.bonus_code === b.code);
+      const inPool = list.filter((c) => c.status === 'pending' || c.status === 'approved').length;
+      return {
+        code: b.code,
+        name: b.name,
+        points: b.points,
+        description: b.description,
+        lat: b.lat,
+        lon: b.lon,
+        done: !!b.ref_photo_path,
+        ref_photo: refUrl(b.ref_photo_path),
+        waiting: list.filter((c) => c.status === 'pending').length,
+        in_pool: inPool,
+        full: inPool >= s.max_ref_photos,
+        photos: list.map((c) => ({
+          status: c.status,
+          submitted_at: c.submitted_at,
+          photo_url: staffPhotoUrl(c.photo_path),
+          sender: c.sender,
+          mine: c.mine === 1,
+          reason: c.mine === 1 ? c.reason : null,
+        })),
+      };
+    }),
   };
 }
 
-// ---- Upload and submit -------------------------------------------------------------------------
+// ---- Upload and submit (scouters, and admins for the bulk upload on the Bonuses page) ------------
 
 export async function scoutUpload(ctx: Ctx) {
   const { CODE, client_id, ext } = ctx.params;
@@ -66,6 +92,9 @@ export async function scoutUpload(ctx: Ctx) {
   await putOnce(ctx.env, key, photo);
   return { path: key };
 }
+
+export const msgPoolFull = (code: string, max: number) =>
+  `Bonus ${code} already has ${max} photo${max === 1 ? '' : 's'}, the most allowed. Thanks - pick another one.`;
 
 export async function scoutSubmit(ctx: Ctx) {
   const email = ctx.staff!.email;
@@ -91,23 +120,22 @@ export async function scoutSubmit(ctx: Ctx) {
   if (dup) return dup;
 
   const refusal = async (): Promise<string | null> => {
-    const b = await first<{ points: number; is_combo: number; ref_photo_path: string | null }>(
+    const b = await first<{ points: number; is_combo: number; in_pool: number; max: number }>(
       db,
-      `select points, exists (select 1 from combo_members m where m.combo_code = b.code) as is_combo, ref_photo_path
+      `select points, exists (select 1 from combo_members m where m.combo_code = b.code) as is_combo,
+              (select count(*) from ref_candidates c where c.bonus_code = b.code and c.${IN_POOL}) as in_pool,
+              (select max_ref_photos from settings where id = 1) as max
          from bonuses b where code = ?`,
       code,
     );
     if (!b) return `Unknown bonus code ${code}.`;
     if (b.points < 0 || b.is_combo === 1) return `Bonus ${code} does not need a reference photo.`;
-    if (b.ref_photo_path) return `Bonus ${code} already has an approved reference photo. Thanks - pick another one.`;
+    if (b.in_pool >= b.max) return msgPoolFull(code, b.max);
     const prefix = `scout/${code}/`;
     const rest = photoPath.startsWith(prefix) ? photoPath.slice(prefix.length) : '';
     if (!/^[0-9A-Za-z_-]+\.[0-9A-Za-z]{1,5}$/.test(rest) || !(await exists(ctx.env, photoPath))) {
       return `Photo is not in the folder for bonus ${code}.`;
     }
-    const pending = await first(
-      db, "select 1 as ok from ref_candidates where bonus_code = ? and submitted_by = ? and status = 'pending'", code, email);
-    if (pending) return `Your photo for ${code} is already waiting for review.`;
     return null;
   };
 
@@ -117,21 +145,20 @@ export async function scoutSubmit(ctx: Ctx) {
   const id = crypto.randomUUID();
   let changed = 0;
   try {
+    // The pool limit is repeated here, so two sends at once cannot both take the last place.
     changed = await run(
       db,
       `insert into ref_candidates (id, client_id, bonus_code, photo_path, note, taken_at, submitted_by)
        select ?, ?, ?, ?, ?, ?, ?
-        where (select ref_photo_path from bonuses where code = ?) is null
-          and not exists (select 1 from ref_candidates
-                           where bonus_code = ? and submitted_by = ? and status = 'pending')`,
-      id, clientId, code, photoPath, note, takenAt, email, code, code, email,
+        where (select count(*) from ref_candidates where bonus_code = ? and ${IN_POOL})
+              < (select max_ref_photos from settings where id = 1)`,
+      id, clientId, code, photoPath, note, takenAt, email, code,
     );
   } catch (err) {
     if (isUniqueOn(err, 'ref_candidates.client_id')) {
       const won = await sameSend();
       if (won) return won;
     }
-    if (isUniqueOn(err, 'ref_candidates.bonus_code')) throw new RuleError(400, `Your photo for ${code} is already waiting for review.`);
     throw err;
   }
   if (!changed) throw new RuleError(400, (await refusal()) || 'Something changed meanwhile. Try again.');
@@ -219,9 +246,8 @@ export async function listCandidates(ctx: Ctx) {
   const rows = await all<Record<string, unknown> & { photo_path: string; current_ref: string | null }>(
     db,
     `select c.id, c.bonus_code, b.name as bonus_name, b.description, c.photo_path, b.ref_photo_path as current_ref,
-            s.name as scouter_name, c.submitted_by as scouter_email, c.submitted_at, c.taken_at, c.note
+            ${SENDER_NAME} as scouter_name, c.submitted_by as scouter_email, c.submitted_at, c.taken_at, c.note
        from ref_candidates c join bonuses b on b.code = c.bonus_code
-       left join scouters s on s.email = c.submitted_by
       where c.status = 'pending' order by c.submitted_at, c.id`,
   );
   return rows.map(({ photo_path, current_ref, ...r }) => ({

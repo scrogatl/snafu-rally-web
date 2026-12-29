@@ -78,7 +78,8 @@ export function useServer() {
 const RESET_SQL = `
 delete from ref_candidates; delete from claims; delete from combo_members; delete from bonuses;
 delete from riders; delete from scouters; delete from scorers; delete from staff_seen;
-update settings set event_name = 'SNAFU Rally', max_attempts = 3, claims_open = 1, rider_sees_score = 1, rider_sees_status = 1;
+update settings set event_name = 'SNAFU Rally', max_attempts = 3, claims_open = 1, rider_sees_score = 1, rider_sees_status = 1,
+  max_ref_photos = 5, public_leaderboard = 1;
 `;
 export async function reset() {
   for (const c of contexts.splice(0)) await c.close().catch(() => {});

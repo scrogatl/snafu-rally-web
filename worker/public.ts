@@ -18,7 +18,7 @@ export async function leaderboardRows(env: Env) {
 
 export async function publicLeaderboard(ctx: Ctx) {
   const s = await getSettings(ctx.env);
-  if (s.rider_sees_score !== 1) {
+  if (s.public_leaderboard !== 1) {
     throw new RuleError(403, 'The leader board is hidden until the results are announced.', { hidden: true });
   }
   return { updated_at: now(), rows: await leaderboardRows(ctx.env) };

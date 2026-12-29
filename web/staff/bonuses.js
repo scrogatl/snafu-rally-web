@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Page script for bonuses.html (kept out of the page: the CSP allows same-origin script files only).
 import { $, esc, api, fmtTime, errorText, showMessage, currentStaff, notOnList, navBar, wireSignOut,
-         sortableTable, shrinkImage, remember, keep, foldList } from '../lib.js';
-import { importHtml, wireImport, saveError, openEditor, CODE_RE, bonusFileName, photoExt, makeZip, saveBlob } from './setup.js';
+         sortableTable, shrinkImage, remember, keep, foldList, newId, locationHtml } from '../lib.js';
+import { importHtml, wireImport, saveError, openEditor, CODE_RE, bonusFileName, photoExt, makeZip, saveBlob, bulkCode } from './setup.js';
 const app = $('#app');
 
 const TABS = [['review', 'Photos to review'], ['bonuses', 'Bonuses'], ['combos', 'Combos'], ['import', 'Import']];
@@ -32,8 +32,10 @@ async function start() {
       <div class="card">
         <div class="row"><h2 class="grow">Scouter photos waiting for review</h2>
           <button type="button" class="secondary" id="refresh">Refresh</button></div>
-        <p class="muted">Approving copies the photo into the reference photos: riders and scorers see it, and the bonus
-          is done on every scouter's page. Other photos for that bonus close themselves.</p>
+        <p class="muted">Each bonus keeps a pool of up to <span id="max-photos">5</span> photos (set on the Admin page).
+          Approve the best one: it becomes the reference photo riders and scorers see. The other photos stay in the
+          pool, so you can switch to one of them later; the one it replaces goes back into the pool. Reject a photo
+          to take it out of the pool and make room for another. Bonuses with no reference photo yet come first.</p>
         <div id="review-msg" class="msg" hidden></div>
         <div id="review"></div>
       </div>
@@ -73,8 +75,19 @@ async function start() {
     <section data-panel="import">
       <div class="card" id="import"><h2>Import from CSV</h2>
         <p class="muted">Export each Google Sheets tab with File &gt; Download &gt; CSV. Import bonuses before combos.
-          Bonuses are added or updated. Combos are replaced as a whole.</p>
+          Bonuses are added or updated. Combos are replaced as a whole.
+          Only the bonus code and points are required. A blank Name, Description or Latitude / Longitude cell
+          (or a missing column) keeps what the bonus already has.</p>
         ${importHtml(['bonuses', 'combos'])}
+      </div>
+      <div class="card stack" id="bulk"><h2>Bonus photos, many at once</h2>
+        <p class="muted">Pick many photos at once. Each file name must start with its bonus code, for example
+          <code>ABCD.jpg</code>, <code>abcd-2.jpg</code> or <code>ABC1 front.jpg</code>. The photos go into each
+          bonus's photo pool, like scouter photos; none is approved by itself. Approve them under Photos to review.</p>
+        <div class="row"><input type="file" id="bulk-files" accept="image/*" multiple class="grow">
+          <button type="button" id="bulk-send" disabled>Send to the pool</button></div>
+        <div id="bulk-msg" class="msg" hidden></div>
+        <ul class="list" id="bulk-list"></ul>
       </div>
     </section>`;
   wireSignOut();
@@ -90,6 +103,8 @@ async function start() {
   $('#show-decided').addEventListener('change', () => { $('#decided').hidden = !$('#show-decided').checked; });
   $('#needs-only').addEventListener('change', drawBonuses);
   $('#dl-zip').addEventListener('click', downloadZip);
+  $('#bulk-files').addEventListener('change', planBulk);
+  $('#bulk-send').addEventListener('click', sendBulk);
   wireImport($('#import'), loadAll);
   app.addEventListener('click', onClick);
   await loadAll();
@@ -115,15 +130,18 @@ let bonuses = [];
 let combos = [];       // [{ combo_code, name, points, members }]
 let pending = [];      // ref_candidates waiting
 let decided = [];      // latest decided ref_candidates
+let maxPhotos = 5;     // photo pool size per bonus (settings)
 const tables = {};
 const needsPhoto = (b) => b.points >= 0 && !b.is_combo;
 
 async function loadAll() {
-  const [b, p, d] = await Promise.allSettled([
+  const [b, p, d, s] = await Promise.allSettled([
     api('/api/staff/bonuses'),
     api('/api/staff/admin/candidates'),
     api('/api/staff/admin/candidates?view=decided'),
+    api('/api/staff/settings'),
   ]);
+  if (s.status === 'fulfilled') { maxPhotos = s.value.max_ref_photos; $('#max-photos').textContent = maxPhotos; }
   const err = (r) => (r.status === 'rejected' ? saveError(r.reason) : '');
   showMessage($('#bonuses-msg'), err(b), 'error');
   showMessage($('#combos-msg'), err(b), 'error');
@@ -151,7 +169,9 @@ const scouterName = (c) => (c.scouter_name ? `${c.scouter_name} (${c.scouter_ema
 function drawReview() {
   const byBonus = {};
   for (const c of pending) (byBonus[c.bonus_code] ||= []).push(c);
-  const groups = Object.entries(byBonus).sort(([a], [b]) => a.localeCompare(b));
+  // Bonuses that still need their first reference photo come first, then by code.
+  const hasRef = (code) => (bonuses.find((x) => x.code === code)?.ref_photo_path ? 1 : 0);
+  const groups = Object.entries(byBonus).sort(([a], [b]) => hasRef(a) - hasRef(b) || a.localeCompare(b));
   $('#review').innerHTML = groups.map(([code, list]) => {
     const b = bonuses.find((x) => x.code === code) || { code };
     const current = b.ref_photo_url
@@ -159,11 +179,13 @@ function drawReview() {
       : '<div class="nophoto">None yet</div>';
     return `<div class="review-group">
       <h3><span class="bonus-code">${esc(code)}</span> ${esc(b.name || '')}
-        <span class="muted">${list.length > 1 ? `- ${list.length} photos, pick one` : ''}</span></h3>
+        <span class="muted">${list.length > 1 ? `- ${list.length} photos, pick one` : ''}</span>
+        ${b.ref_photo_path ? '<span class="badge approved">Has a reference photo</span>' : '<span class="badge denied">Needed</span>'}</h3>
       ${b.description ? `<p class="muted">${esc(b.description)}</p>` : ''}
+      ${b.lat !== null && b.lat !== undefined ? `<p>${locationHtml(b.lat, b.lon)}</p>` : ''}
       ${list.map((c) => `<div class="review-item" data-candidate="${esc(c.id)}">
         <div class="compare-photos">
-          <figure><figcaption>Scouter photo</figcaption>
+          <figure><figcaption>Photo in the pool</figcaption>
             <a href="${esc(c.photo_url)}" target="_blank" rel="noopener"><img src="${esc(c.photo_url)}" alt="Scouter photo for ${esc(code)}"></a></figure>
           <figure><figcaption>Current reference photo</figcaption>${current}</figure>
         </div>
@@ -219,6 +241,7 @@ function photoStatus(b) {
   if (b.ref_photo_path) {
     const url = esc(b.ref_photo_url);
     return { sort: 3, html: `<a href="${url}" target="_blank" rel="noopener"><img class="thumb" src="${url}" alt="Reference photo for ${esc(b.code)}"></a> Approved
+      ${b.waiting ? `<span class="badge pending">${esc(b.waiting)} more waiting</span>` : ''}
       <button type="button" class="link" data-dl="${esc(b.code)}">Download</button>` };
   }
   const n = b.waiting;
@@ -237,6 +260,7 @@ function makeTables() {
     { key: 'points', label: 'Points', num: true, desc: true },
     { key: 'sort_order', label: 'Order', num: true },
     { key: 'description', label: 'Description', cls: 'wrap' },
+    { key: 'lat', label: 'Location', value: (b) => (b.lat === null ? null : b.lat), cell: (b) => locationHtml(b.lat, b.lon) || '<span class="muted">none</span>' },
     { key: 'actions', label: '', nosort: true, cell: (b) => `<div class="row-actions">
         ${btn(`data-edit-bonus="${esc(b.code)}"`, 'Edit')}${btn(`data-del-bonus="${esc(b.code)}"`, 'Delete')}</div>` },
   ], { sort: { key: 'sort_order', dir: 'asc' }, store: 'admin_sort_bonuses', empty: 'No bonuses yet. Import or add them.' });
@@ -362,13 +386,17 @@ function editBonus(b) {
     { id: 'points', label: 'Points', type: 'number', value: b?.points ?? '', required: true, help: 'Negative = percent penalty, e.g. -25.' },
     { id: 'sort_order', label: 'Order in the rider list (optional)', type: 'number', value: b?.sort_order ?? '' },
     { id: 'description', label: 'Description', type: 'textarea', value: b?.description ?? '' },
+    { id: 'lat', label: 'Latitude (optional)', value: b?.lat ?? '', attrs: 'inputmode="decimal" autocomplete="off"',
+      help: 'Decimal degrees (31.99015) or degrees and minutes (N31 59.409). Riders, scouters and scorers get a map link.' },
+    { id: 'lon', label: 'Longitude (optional)', value: b?.lon ?? '', attrs: 'inputmode="decimal" autocomplete="off"',
+      help: 'Decimal degrees (-81.0854, west is negative) or degrees and minutes (W081 05.123). Enter both or neither.' },
   ], async (v) => {
     const code = v.code.toUpperCase();
     if (!CODE_RE.test(code)) return `"${code}" is not 4 letters or 3 letters + 1 digit.`;
     if (!/^-?\d+$/.test(v.points)) return 'Points must be a whole number.';
     if (v.sort_order && !/^-?\d+$/.test(v.sort_order)) return 'Order must be a whole number.';
     const row = { name: v.name || null, points: Number(v.points), description: v.description || null,
-      sort_order: v.sort_order === '' ? null : Number(v.sort_order) };
+      sort_order: v.sort_order === '' ? null : Number(v.sort_order), lat: v.lat.trim(), lon: v.lon.trim() };
     try {
       await (b ? api(`/api/staff/admin/bonuses/${encodeURIComponent(code)}`, { method: 'PUT', body: row })
         : api('/api/staff/admin/bonuses', { method: 'POST', body: { code, ...row } }));
@@ -384,6 +412,61 @@ function editBonus(b) {
     } catch (e) { return saveError(e); }
   }, `<label class="stack"><span>Reference photo${b?.ref_photo_path ? ' (choose a file to replace it)' : ' (optional)'}</span>
       <input type="file" id="f-photo" accept="image/*"></label>${photo}`, loadAll);
+}
+
+// ---- Bonus photos, many at once (into the photo pool, like scouter photos) ----
+let bulk = [];   // [{ file, code, why }] why = reason it is skipped, or ''
+
+function planBulk() {
+  const files = [...$('#bulk-files').files];
+  bulk = files.map((file) => {
+    const code = bulkCode(file.name);
+    const b = code && bonuses.find((x) => x.code === code);
+    let why = '';
+    if (!code) why = 'the name does not start with a bonus code';
+    else if (!b) why = `there is no bonus ${code}`;
+    else if (!needsPhoto(b)) why = `bonus ${code} does not need a reference photo`;
+    return { file, code, why };
+  });
+  const ok = bulk.filter((x) => !x.why).length;
+  $('#bulk-send').disabled = !ok;
+  $('#bulk-list').innerHTML = bulk.map((x) => `<li>${esc(x.file.name)} -&gt; ${x.why
+    ? `<span class="badge denied">Skipped</span> ${esc(x.why)}`
+    : `<span class="bonus-code">${esc(x.code)}</span>`}</li>`).join('');
+  showMessage($('#bulk-msg'), files.length
+    ? `${ok} of ${files.length} photo${files.length === 1 ? '' : 's'} match a bonus. Click Send to the pool.` : '', ok ? 'info' : 'warn');
+}
+
+async function sendBulk() {
+  const btn = $('#bulk-send');
+  const msg = $('#bulk-msg');
+  const todo = bulk.filter((x) => !x.why);
+  btn.disabled = true;
+  $('#bulk-files').disabled = true;
+  let sent = 0;
+  const failed = [];
+  for (const [i, x] of todo.entries()) {
+    showMessage(msg, `Sending photo ${i + 1} of ${todo.length}...`);
+    try {
+      const img = await shrinkImage(x.file);
+      const id = newId();
+      const up = await api(`/api/staff/scout/photo/${x.code}/${id}.${img.ext}`, { method: 'PUT', raw: img.blob });
+      await api('/api/staff/scout/submit', { method: 'POST', body: {
+        client_id: id, bonus_code: x.code, photo_path: up.path, note: `File ${x.file.name}`,
+        taken_at: x.file.lastModified ? new Date(x.file.lastModified).toISOString() : null,
+      } });
+      sent += 1;
+    } catch (e) {
+      failed.push(`${x.file.name}: ${saveError(e)}`);
+    }
+  }
+  $('#bulk-files').disabled = false;
+  $('#bulk-files').value = '';
+  $('#bulk-list').innerHTML = failed.map((f) => `<li class="msg error">${esc(f)}</li>`).join('');
+  bulk = [];
+  await loadAll();
+  showMessage(msg, `Sent ${sent} photo${sent === 1 ? '' : 's'} to the pool.`
+    + (failed.length ? ` ${failed.length} could not be sent (listed below).` : ''), failed.length ? 'warn' : 'ok');
 }
 
 function editCombo(c) {

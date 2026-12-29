@@ -25,9 +25,13 @@ async function start() {
       <form id="settings" class="stack">
         <label class="stack"><span>Event name</span><input type="text" id="s-name" required></label>
         <label class="stack"><span>Attempts allowed per bonus</span><input type="number" id="s-max" min="1" max="10" required></label>
+        <label class="stack"><span>Photos per bonus (scouter photo pool)</span><input type="number" id="s-photos" min="1" max="20" required>
+          <span class="muted">The most photos one bonus can hold for you to choose from: waiting plus the approved one. Rejected photos do not count.</span></label>
         <label class="row"><input type="checkbox" id="s-open" style="min-height:0;width:auto"> <span>Claims open</span></label>
+        <label class="row"><input type="checkbox" id="s-board" style="min-height:0;width:auto">
+          <span>Public leader board (off: only scorers and admins see it, on the staff pages)</span></label>
         <fieldset class="stack plain"><legend>Rider page shows</legend>
-          <label class="row"><input type="checkbox" id="s-score" style="min-height:0;width:auto"> <span>Score (off also hides the public leader board)</span></label>
+          <label class="row"><input type="checkbox" id="s-score" style="min-height:0;width:auto"> <span>Score (the rider's own score)</span></label>
           <label class="row"><input type="checkbox" id="s-status" style="min-height:0;width:auto">
             <span>Approved / denied and deny reasons (off: every submission shows as "Received")</span></label>
         </fieldset>
@@ -104,6 +108,7 @@ async function loadSettings() {
   try { data = await api('/api/staff/settings'); } catch (e) { showMessage($('#s-msg'), saveError(e), 'error'); return; }
   $('#s-name').value = data.event_name; $('#s-max').value = data.max_attempts; $('#s-open').checked = data.claims_open;
   $('#s-score').checked = data.rider_sees_score !== false; $('#s-status').checked = data.rider_sees_status !== false;
+  $('#s-photos').value = data.max_ref_photos; $('#s-board').checked = data.public_leaderboard !== false;
   settingsLoaded = true;
 }
 
@@ -116,6 +121,7 @@ async function saveSettings(ev) {
       body: {
         event_name: $('#s-name').value.trim(), max_attempts: Number($('#s-max').value), claims_open: $('#s-open').checked,
         rider_sees_score: $('#s-score').checked, rider_sees_status: $('#s-status').checked,
+        max_ref_photos: Number($('#s-photos').value), public_leaderboard: $('#s-board').checked,
       },
     });
     showMessage($('#s-msg'), 'Saved.', 'ok');

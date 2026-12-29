@@ -139,6 +139,15 @@ export function notOnList(container, text) {
   container.insertAdjacentHTML('beforeend', `<div class="msg error">${esc(text)}</div>`);
 }
 
+// A bonus location: a map link (opens the phone's map app or the map site) and the numbers.
+// Empty when the bonus has no location.
+export const mapsUrl = (lat, lon) => `https://www.google.com/maps/search/?api=1&query=${Number(lat)},${Number(lon)}`;
+export function locationHtml(lat, lon) {
+  if (lat === null || lat === undefined || lon === null || lon === undefined) return '';
+  return `<a class="map-link" href="${esc(mapsUrl(lat, lon))}" target="_blank" rel="noopener noreferrer">Open in Maps</a>`
+    + ` <span class="muted">${esc(Number(lat))}, ${esc(Number(lon))}</span>`;
+}
+
 export const isLocalDev = () => ['localhost', '127.0.0.1'].includes(location.hostname);
 
 // Links for the signed-in person: Admin and Bonuses only for admins, Scout for scouters. Someone

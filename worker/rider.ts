@@ -45,9 +45,10 @@ export async function session(ctx: Ctx) {
       'select score, base_points, worst_penalty, bonuses_counted from rider_scores where rider_id = ?',
       rider.id,
     ),
-    all<{ code: string; name: string | null; points: number; description: string | null; ref_photo_path: string | null; is_combo: number }>(
+    all<{ code: string; name: string | null; points: number; description: string | null; lat: number | null; lon: number | null;
+      ref_photo_path: string | null; is_combo: number }>(
       env.DB,
-      `select b.code, b.name, b.points, b.description, b.ref_photo_path,
+      `select b.code, b.name, b.points, b.description, b.lat, b.lon, b.ref_photo_path,
               exists (select 1 from combo_members m where m.combo_code = b.code) as is_combo
          from bonuses b
         where b.points >= 0
@@ -75,6 +76,7 @@ export async function session(ctx: Ctx) {
     max_attempts: s.max_attempts,
     shows_score: showScore,
     shows_status: showStatus,
+    shows_leaderboard: s.public_leaderboard === 1,
     rider: { number: rider.rider_number, name: rider.name },
     score: showScore
       ? {
@@ -96,6 +98,8 @@ export async function session(ctx: Ctx) {
         name: b.name,
         points: b.points,
         description: b.description,
+        lat: b.lat,
+        lon: b.lon,
         is_combo: b.is_combo === 1,
         ref_photo: refUrl(b.ref_photo_path),
         counted: showStatus ? countedSet.has(b.code) : false,

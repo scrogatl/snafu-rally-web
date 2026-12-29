@@ -20,7 +20,7 @@ const decideCand = (id, approve, reason = null) =>
 const badge = async (page, code) => ((await page.locator(`#bonus-list [data-code="${code}"] .badge`).count())
   ? page.textContent(`#bonus-list [data-code="${code}"] .badge`) : '');
 
-test('scout: needed / done tabs and badges, own history with reason and photo, send survives a dropped reply', async () => {
+test('scout: needed / done tabs and badges, the photo pool with own reason, send survives a dropped reply', async () => {
   await addOlive();
   await api('/api/staff/admin/bonuses', { as: ADMIN, body: { code: 'GASS', points: 10, name: 'Gas stop', sort_order: 6 } });
   await setRef('BRDG');
@@ -37,22 +37,31 @@ test('scout: needed / done tabs and badges, own history with reason and photo, s
   assert.equal(await page.textContent('#n-needed'), '3');
   assert.equal(await page.locator('[data-code="CMB1"], [data-code="LATE"]').count(), 0, 'no combos or penalties');
   assert.equal(await badge(page, 'ABCD'), 'Rejected - send another');
-  assert.equal(await badge(page, 'LAKE'), '1 photo from other scouters waiting');
+  assert.equal(await badge(page, 'LAKE'), '1 photo waiting');
   assert.equal(await badge(page, 'GASS'), 'Your photo is waiting for review');
 
   await page.getByRole('tab', { name: /Done/ }).click();
   assert.equal(await page.locator('#bonus-list [data-code]').count(), 1);
   assert.equal(await badge(page, 'BRDG'), 'Done');
+  // A done bonus still takes photos (the admin may pick a better one) until its pool is full
   await page.click('[data-code="BRDG"]');
-  await page.getByText('This bonus already has a reference photo.').waitFor();
-  assert.equal(await page.isHidden('#photo-form'), true);
+  await page.getByText('This bonus has a reference photo. You can still send a better one.').waitFor();
+  assert.equal(await page.isVisible('#photo-form'), true);
   await page.waitForFunction(() => document.querySelector('#b-ref').naturalWidth > 0);
   await page.click('#back');
   await page.getByRole('tab', { name: /Needed/ }).click();
 
+  // Another scouter's waiting photo shows with their name; the scouter's own waiting photo does not block another
+  await page.click('[data-code="LAKE"]');
+  await page.locator('#b-history-list img').waitFor();
+  assert.match(await page.textContent('#b-history-list'), /Waiting for review[\s\S]*from Olive Other/);
+  assert.equal(await page.textContent('#b-pool-line'), '1 of 5 photos for this bonus so far.');
+  await page.waitForFunction(() => document.querySelector('#b-history-list img').naturalWidth > 0);
+  assert.doesNotMatch(await page.textContent('#bonus-view'), /olive@example\.com/);
+  await page.click('#back');
   await page.click('[data-code="GASS"]');
-  await page.getByText('Your photo is waiting for review.', { exact: true }).waitFor();
-  assert.equal(await page.isHidden('#photo-form'), true);
+  await page.locator('#b-history-list', { hasText: 'from you' }).waitFor();
+  assert.equal(await page.isVisible('#photo-form'), true);
   await page.click('#back');
 
   // Own history: the reason and the private photo
@@ -92,7 +101,9 @@ test('scout: needed / done tabs and badges, own history with reason and photo, s
   assert.deepEqual(errors, []);
 });
 
-test('scout: a send refused because the bonus is done returns to the list; the 30 s check moves approvals to Done', async () => {
+test('scout: a send refused because the pool is full returns to the list; the 30 s check moves approvals to Done', async () => {
+  await addOlive();
+  sql('update settings set max_ref_photos = 1');
   const { page, errors } = await newPage({ as: SCOUTER });
   await page.clock.install();
   await page.goto('/staff/scout.html');
@@ -100,17 +111,36 @@ test('scout: a send refused because the bonus is done returns to the list; the 3
 
   await page.click('[data-code="ABCD"]');
   await page.setInputFiles('#photo', photo());
-  await setRef('ABCD');   // an admin added one meanwhile
+  await scoutClaim('ABCD', { as: OLIVE });   // another scouter took the last place meanwhile
   await page.click('#send-btn');
-  await page.getByText(/already has an approved reference photo/).waitFor();
+  await page.getByText('Bonus ABCD already has 1 photo, the most allowed. Thanks - pick another one.').waitFor();
   assert.equal(await page.isVisible('#list-view'), true);
-  assert.equal(await page.locator('#bonus-list [data-code="ABCD"]').count(), 0);
+  assert.equal(await badge(page, 'ABCD'), 'Full - waiting for the admin');
+  await page.click('[data-code="ABCD"]');
+  await page.getByText('This bonus has 1 photo, the most allowed. Thanks - pick another one.').waitFor();
+  assert.equal(await page.isHidden('#photo-form'), true);
+  await page.click('#back');
 
   await setRef('LAKE');
   assert.equal(await page.locator('#bonus-list [data-code="LAKE"]').count(), 1);
   await page.clock.runFor(31_000);
   await page.locator('#bonus-list [data-code="LAKE"]').waitFor({ state: 'detached' });
-  assert.equal(await page.textContent('#n-done'), '2');
+  assert.equal(await page.textContent('#n-done'), '1');
+  assert.deepEqual(errors, []);
+});
+
+test('scout: a bonus with a location shows a map link', async () => {
+  const { page, errors } = await newPage({ as: SCOUTER });
+  await page.goto('/staff/scout.html');
+  await page.click('[data-code="ABCD"]');
+  const link = page.locator('#b-loc a');
+  await link.waitFor();
+  assert.equal(await link.textContent(), 'Open in Maps');
+  assert.equal(await link.getAttribute('href'), 'https://www.google.com/maps/search/?api=1&query=44.2601,-72.5754');
+  assert.match(await page.textContent('#b-loc'), /44\.2601, -72\.5754/);
+  await page.click('#back');
+  await page.click('[data-code="LAKE"]');
+  assert.equal(await page.isHidden('#b-loc'), true);
   assert.deepEqual(errors, []);
 });
 
@@ -168,9 +198,8 @@ test('bonuses page: review cards show both photos and the scouter; decided list;
   const k1 = await scoutClaim('ABCD', { note: 'From the bridge' });
   const k2 = await scoutClaim('BRDG', { as: OLIVE });
   await decideCand(await scoutClaim('LAKE'), false, 'Too dark');
-  // BRDG gets a reference photo while Olive's stays waiting (setting one closes waiting photos, so reopen it)
+  // BRDG gets a reference photo while Olive's stays waiting in the pool
   await setRef('BRDG');
-  sql(`update ref_candidates set status = 'pending', decided_by = null, decided_at = null, reason = null where id = '${k2}'`);
 
   const { page, errors, dialogs } = await newPage({ as: ADMIN });
   await page.goto('/staff/bonuses.html');
@@ -178,6 +207,8 @@ test('bonuses page: review cards show both photos and the scouter; decided list;
   assert.match(await page.textContent('#tabs'), /Photos to review \(2\)/);
   const c1 = page.locator(`[data-candidate="${k1}"]`);
   assert.match(await c1.textContent(), /By Sam Scout \(scout@example\.com\)/);
+  // Bonuses that still need a reference photo come first
+  assert.deepEqual(await page.$$eval('#review .review-group h3 .bonus-code', (els) => els.map((e) => e.textContent)), ['ABCD', 'BRDG']);
   assert.match(await c1.textContent(), /Note: From the bridge/);
   assert.match(await c1.textContent(), /None yet/);
   const c2 = page.locator(`[data-candidate="${k2}"]`);
@@ -365,5 +396,96 @@ test('bonuses page: the bonuses and combos lists fold away; the count follows th
   assert.equal(await fold.evaluate((d) => d.open), false, 'remembered');
   await fold.locator('summary').click();
   assert.equal(await page.isVisible('#bonuses table'), true);
+  assert.deepEqual(errors, []);
+});
+
+test('bonuses page: switching the approved photo puts the old one back in the pool', async () => {
+  await addOlive();
+  const a = await scoutClaim('ABCD');
+  const b = await scoutClaim('ABCD', { as: OLIVE, png: PNG2 });
+  await decideCand(a, true);
+  const { page, errors, dialogs } = await newPage({ as: ADMIN });
+  await page.goto('/staff/bonuses.html');
+  await page.locator(`[data-candidate="${b}"]`).waitFor();
+  assert.equal(await page.locator(`[data-candidate="${a}"]`).count(), 0, 'the approved photo is the current reference photo');
+  assert.match(await page.textContent('#review .review-group'), /Has a reference photo/);
+  await page.locator(`[data-candidate="${b}"]`).getByRole('button', { name: 'Approve' }).click();
+  await page.getByText('Approved the photo for ABCD.').waitFor();
+  assert.match(dialogs.join('\n'), /Replace the current reference photo for ABCD\?/);
+  await page.locator(`[data-candidate="${a}"]`).waitFor();
+  assert.deepEqual(rows(`select id, status from ref_candidates order by status, id`).map((r) => [r.id === a ? 'a' : 'b', r.status]),
+    [['b', 'approved'], ['a', 'pending']]);
+  assert.match(await page.textContent('#tabs'), /Photos to review \(1\)/);
+  assert.deepEqual(errors, []);
+});
+
+test('bonuses page: bulk upload matches files by bonus code and puts them in the pool, none approved', async () => {
+  const { page, errors } = await newPage({ as: ADMIN });
+  await page.goto('/staff/bonuses.html');
+  await page.getByRole('tab', { name: 'Import', exact: true }).click();
+  await page.setInputFiles('#bulk-files', [
+    photo('abcd-1.png'), photo('ABCD 2.png', PNG2), photo('LAKE.png'), photo('late.png'), photo('NOPE.png'), photo('x.png'),
+  ]);
+  await page.getByText('3 of 6 photos match a bonus. Click Send to the pool.').waitFor();
+  const list = await page.textContent('#bulk-list');
+  assert.match(list, /late\.png -> Skipped bonus LATE does not need a reference photo/);
+  assert.match(list, /NOPE\.png -> Skipped there is no bonus NOPE/);
+  assert.match(list, /x\.png -> Skipped the name does not start with a bonus code/);
+  await page.click('#bulk-send');
+  await page.getByText('Sent 3 photos to the pool.').waitFor();
+  const cands = rows('select bonus_code, status, submitted_by, note from ref_candidates order by note');
+  assert.deepEqual(cands, [
+    { bonus_code: 'ABCD', status: 'pending', submitted_by: ADMIN, note: 'File ABCD 2.png' },
+    { bonus_code: 'LAKE', status: 'pending', submitted_by: ADMIN, note: 'File LAKE.png' },
+    { bonus_code: 'ABCD', status: 'pending', submitted_by: ADMIN, note: 'File abcd-1.png' },
+  ]);
+  assert.equal(rows('select count(*) n from bonuses where ref_photo_path is not null')[0].n, 0, 'none approved by itself');
+  assert.match(await page.textContent('#tabs'), /Photos to review \(3\)/);
+
+  // A full pool refuses the rest, and says so per file
+  sql('update settings set max_ref_photos = 2');
+  await page.setInputFiles('#bulk-files', [photo('ABCD-3.png')]);
+  await page.click('#bulk-send');
+  await page.getByText('Sent 0 photos to the pool. 1 could not be sent (listed below).').waitFor();
+  assert.match(await page.textContent('#bulk-list'), /ABCD-3\.png: Bonus ABCD already has 2 photos, the most allowed/);
+  assert.deepEqual(errors, []);
+});
+
+test('bonuses page: location in the table, the edit dialog and the CSV import (blank cells keep values)', async () => {
+  const { page, errors } = await newPage({ as: ADMIN });
+  await page.goto('/staff/bonuses.html');
+  await page.getByRole('tab', { name: 'Bonuses', exact: true }).click();
+  const rowOf = (code) => page.locator('#bonuses tbody tr', { has: page.locator(`[data-edit-bonus="${code}"]`) });
+  await rowOf('ABCD').waitFor();
+  assert.match(await rowOf('ABCD').textContent(), /Open in Maps 44\.2601, -72\.5754/);
+  assert.match(await rowOf('LAKE').textContent(), /none/);
+
+  const edit = page.locator('#edit');
+  await page.click('[data-edit-bonus="LAKE"]');
+  await edit.locator('#f-lat').fill('44.5');
+  await edit.getByRole('button', { name: 'Save' }).click();
+  await edit.getByText('Enter both latitude and longitude, or neither.').waitFor();
+  await edit.locator('#f-lon').fill('-72.1');
+  await edit.getByRole('button', { name: 'Save' }).click();
+  await edit.waitFor({ state: 'hidden' });
+  assert.deepEqual(rows("select lat, lon from bonuses where code = 'LAKE'"), [{ lat: 44.5, lon: -72.1 }]);
+
+  await page.getByRole('tab', { name: 'Import', exact: true }).click();
+  assert.match(await page.textContent('#import'), /Columns: bonus id, points, name, description, latitude, longitude/);
+  const bad = 'Bonus ID,POINTS,Name,Description,Latitude,Longitude\nABCD,100,,,95,1\nBRDG,150,,,44,\n';
+  await page.setInputFiles('[data-kind="bonuses"]', { name: 'b.csv', mimeType: 'text/csv', buffer: Buffer.from(bad) });
+  await page.getByText('Row 2: latitude "95" is not from -90 to 90, like 31.99015 or N31 59.409').waitFor();
+  assert.ok(await page.getByText(/Row 3: enter both latitude and longitude, or neither/).isVisible());
+  // Degrees and minutes as a GPS unit writes them (N44 18.000 = 44.3, W072 42.000 = -72.7)
+  const good = 'Bonus ID,POINTS,Name,Description,Latitude,Longitude\nABCD,110,,,,\n'
+    + 'BRDG,150,Bridge,,N44\u00b0 18.000\',W072\u00b0 42.000\'\n';
+  await page.setInputFiles('[data-kind="bonuses"]', { name: 'b.csv', mimeType: 'text/csv', buffer: Buffer.from(good) });
+  await page.getByText('2 rows look good').waitFor();
+  await page.click('[data-import="bonuses"]');
+  await page.getByText('Imported 2 bonuses.').waitFor();
+  assert.deepEqual(rows("select code, points, name, description, lat, lon from bonuses where code in ('ABCD', 'BRDG') order by code"), [
+    { code: 'ABCD', points: 110, name: 'Old mill', description: 'Photo of the mill wheel with your flag.', lat: 44.2601, lon: -72.5754 },
+    { code: 'BRDG', points: 150, name: 'Bridge', description: 'Bridge sign in the photo.', lat: 44.3, lon: -72.7 },
+  ]);
   assert.deepEqual(errors, []);
 });

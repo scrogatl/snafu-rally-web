@@ -97,6 +97,7 @@ vitest.config.ts           vitest-plugin config (env.dev); test key pair for Acc
 wrangler.jsonc             Worker, assets, D1, R2, vars, env.dev (section 7.1); placeholders for the ids
 deploy.env                 not committed: the production ids for deploy-config.mjs (section 7.4)
 migrations/0001_initial.sql  the whole database (section 4); later changes are new numbered files
+migrations/0002_photo_pool_location_board.sql  photo pool, bonus location, public board switch (4.4)
 worker/index.ts            fetch handler: security checks, staff page guard, router, error replies
 worker/env.ts              the Env type (bindings and vars)
 worker/context.ts          what a handler gets (Ctx) and readJson() (type and 64 KB checks)
@@ -111,6 +112,7 @@ worker/public.ts           leader board
 worker/scorer.ts           claims list/decide/add, rider summary, activity, staff leader board
 worker/admin.ts            settings, riders, bonuses, combos, imports, deletes, bonus photos
 worker/scout.ts            scouter session/submit/leader board, candidate review (section 12)
+worker/coords.ts           latitude / longitude reader: decimal degrees or degrees and minutes (5.7)
 scripts/deploy-config.mjs  fills the placeholders from deploy.env or build variables (section 7.4)
 scripts/deploy.mjs         wrangler deploy labelled with the git commit (section 7.4)
 scripts/check-config.mjs   refuses to deploy with placeholders or dev sign-in on (section 7.4)
@@ -131,6 +133,7 @@ web/staff/activity.html    claim feed, riders last seen, staff last seen
 web/staff/admin.html       admins: settings, rider import, riders, scouters, deletes
 web/staff/bonuses.html     admins: scouter photos to review, bonuses, combos, bonus/combo import (12.4)
 web/staff/scout.html       scouters: bonuses that need a reference photo, send one (12.3)
+web/staff/coords.js        the same coordinate reader for the import preview (5.7)
 web/staff/setup.js         shared by admin.html and bonuses.html: CSV checks, edit dialog, error wording,
                            photo file names (bonus code) and the zip maker
 tests/seed.sql             test data for the browser tests
@@ -140,13 +143,14 @@ tests/worker/*.test.ts     database, routes and security tests (section 8)
 tests/web/harness.mjs      starts wrangler dev (env dev, own local state in tmp/), seeds, opens Chromium
 tests/web/*.test.mjs       browser tests (section 8)
 tests/files.test.mjs       file checks with no server (section 8.2 test 19)
+tests/shared/coords-cases.json  coordinate examples both readers must agree on (coords.test.ts, files.test.mjs)
 ```
 
 Everything under `web/staff/` and `/api/staff/` is behind Cloudflare Access. Everything else is public.
 
 ---
 
-## 4. Database (`migrations/0001_initial.sql`, D1 / SQLite)
+## 4. Database (`migrations/`, D1 / SQLite)
 
 Applied with `wrangler d1 migrations apply` (locally, in tests and on deploy). Changes after the first
 release go in new numbered files (`0002_...sql`); never edit an applied migration.
@@ -167,8 +171,12 @@ SQLite rules used throughout:
 - `event_name text not null default 'SNAFU Rally' check (length(trim(event_name)) > 0)`
 - `max_attempts integer not null default 3 check (max_attempts between 1 and 10)`
 - `claims_open` boolean, default 1
-- `rider_sees_score` boolean, default 1
+- `rider_sees_score` boolean, default 1 (riders see their own score)
 - `rider_sees_status` boolean, default 1 (off: riders see every submission as "received")
+- `max_ref_photos integer not null default 5 check (max_ref_photos between 1 and 20)` (0002): the
+  most photos one bonus's photo pool holds, waiting plus approved (12.1)
+- `public_leaderboard` boolean, default 1 (0002): off, the public leader board refuses (5.5);
+  separate from `rider_sees_score`
 - Seed: `insert into settings (id) values (1);`
 
 **scorers**
@@ -199,6 +207,9 @@ SQLite rules used throughout:
   (4 letters, or 3 letters + 1 digit)
 - `name text`, `points integer not null` (negative = percent penalty), `description text`,
   `sort_order integer`, `created_at` time
+- `lat real check (lat is null or (lat between -90 and 90))`, `lon real check (lon is null or (lon
+  between -180 and 180))` (0002): the bonus location in decimal degrees. The Worker allows both or
+  neither (`'Enter both latitude and longitude, or neither.'`).
 - `ref_photo_path text` (R2 key of the reference photo, `bonus/<CODE>/<uuid>.<ext>`, or null)
 - `updated_by text` (who made the latest change; used by the trigger in 12.1)
 
@@ -277,6 +288,14 @@ Scoring rule (matches the old sheet): sum of approved positive bonuses, then mul
 `(1 + worst approved penalty / 100)`. Example: 160 pts with LAT1 (-25) = 120.
 
 Views hold no access rules (SQLite has none). Who may read what is decided by the route table (5.3).
+
+### 4.4 `0002_photo_pool_location_board.sql`
+
+- `settings.max_ref_photos` and `settings.public_leaderboard` (4.1).
+- `bonuses.lat` and `bonuses.lon` (4.1).
+- Drops `ref_candidates_one_pending`: a scouter may have several waiting photos for one bonus.
+- Replaces trigger `bonuses_ref_photo_changed` with the photo pool rule (12.1).
+- Puts candidates that the old trigger had `closed` back to `pending` (into the pool).
 
 ---
 
@@ -396,8 +415,8 @@ with this list, so a new route fails them until it is added here on purpose.
 | GET | `/api/staff/admin/candidates?view=pending\|decided` | admin | scouter photos (12.1) |
 | POST | `/api/staff/admin/candidates/<id>/decide` | admin | approve / reject (12.1) |
 | GET | `/api/staff/scout/session` | scouter | scout session (12.1) |
-| PUT | `/api/staff/scout/photo/<CODE>/<client_id>.<ext>` | scouter | upload a candidate photo |
-| POST | `/api/staff/scout/submit` | scouter | send a candidate (12.1) |
+| PUT | `/api/staff/scout/photo/<CODE>/<client_id>.<ext>` | scouter_or_admin | upload a candidate photo (admins: bulk upload, 12.4) |
+| POST | `/api/staff/scout/submit` | scouter_or_admin | send a candidate (12.1) |
 | GET | `/api/staff/scout/leaderboard` | scouter_or_admin | scouter board (12.1) |
 | POST | `/api/dev/login` | dev | local dev sign-in cookie (7.5); 404 unless the dev guard (5.2) holds |
 
@@ -414,10 +433,12 @@ the checks again and reply with the first failing message.
 ```
 { event_name, claims_open, max_attempts,
   shows_score, shows_status,       // settings.rider_sees_score / rider_sees_status
+  shows_leaderboard,               // settings.public_leaderboard
   rider: { number, name },
   score: { total, base_points, worst_penalty, bonuses_counted },   // from rider_scores, 0 defaults;
                                    // null when rider_sees_score is off
-  bonuses: [ { code, name, points, description, is_combo, ref_photo,   // ref_photo = /photos/ref/<key> or null
+  bonuses: [ { code, name, points, description, lat, lon, is_combo,
+               ref_photo,    // /photos/ref/<key> of the approved reference photo, or null
                counted,      // in approved_effective for this rider
                attempts,     // count of this rider's claims for the bonus
                status,       // 'approved' if any approved, else 'pending' if any pending,
@@ -476,7 +497,8 @@ fetches it with the token header and shows it as a blob link.
 
 **`GET /api/public/leaderboard`** -> `{ updated_at, rows: [ { finish, rider_number, name, score, bonuses_counted } ] }`,
 `finish = rank() over (order by score desc)`, ordered by finish then rider_number. When
-`rider_sees_score` is off: 403 `{ "error": "The leader board is hidden until the results are announced.", "hidden": true }`.
+`public_leaderboard` is off: 403 `{ "error": "The leader board is hidden until the results are announced.", "hidden": true }`.
+`rider_sees_score` does not affect it (riders may see their own score while the board is hidden).
 `GET /api/staff/leaderboard` returns the same rows to scorers whatever the setting.
 
 ### 5.6 Scorer routes (`scorer.ts`)
@@ -519,8 +541,11 @@ feed` (newest 300 rows of `claim_activity`), `riders` (`rider_activity`), `staff
 ### 5.7 Admin routes (`admin.ts`)
 
 - **Settings** `PUT /api/staff/settings` body `{ event_name, max_attempts, claims_open, rider_sees_score,
-  rider_sees_status }`: blank name -> `'Enter an event name.'`; attempts not a whole number 1-10 ->
-  `'Attempts allowed must be a whole number from 1 to 10.'`
+  rider_sees_status, max_ref_photos, public_leaderboard }`: blank name -> `'Enter an event name.'`;
+  attempts not a whole number 1-10 -> `'Attempts allowed must be a whole number from 1 to 10.'`;
+  photos per bonus not a whole number 1-20 -> `'Photos per bonus must be a whole number from 1 to 20.'`
+  `max_ref_photos` and `public_leaderboard` left out keep their value. The reply (also
+  `GET /api/staff/settings`) has every field, flags as booleans.
 - **Riders**: number whole and > 0 (`'Rider number must be a whole number above 0.'`), name not blank
   (`'Enter a name.'`), email lower case or null. Duplicate number -> `'Rider number <n> is already used.'`
   A new rider gets a new token. `new-link` sets a new token and replies `{ token }`.
@@ -529,16 +554,34 @@ feed` (newest 300 rows of `claim_activity`), `riders` (`rider_activity`), `staff
   (`Row <n>: ...`, one per line) if any fail; otherwise upserts on `rider_number` in one batch
   (tokens stay the same; new riders get one). Reply `{ imported }`.
 - **Bonuses**: code format (`'Bonus codes are 4 letters, or 3 letters and a digit, like ABCD or ABC1.'`),
-  points whole, name / description / order optional. Duplicate -> `'Bonus <CODE> is already used.'`
+  points whole, name / description / order optional. `lat` / `lon` optional, blank = none; JSON
+  numbers, or text read by `parseCoord` (**Coordinates** below):
+  `'Latitude must be from -90 to 90, like 31.99015 or N31 59.409.'`,
+  `'Longitude must be from -180 to 180, like -81.0854 or W081 05.123.'`,
+  `'Enter both latitude and longitude, or neither.'`
+  Duplicate -> `'Bonus <CODE> is already used.'`
   Delete removes the row, then its reference photo file. A bonus with claims ->
   `'Bonus <CODE> has claims, so it cannot be deleted. Delete its claims first (Delete -> All claims).'`
 - **Bonus photo** `PUT .../bonuses/<CODE>/photo` (image body): upload checks, key
   `bonus/<CODE>/<uuid>.<ext>`, set `ref_photo_path` (and `updated_by`), then delete the old file.
   `DELETE .../photo` clears `ref_photo_path`, then deletes the file. (Trigger effects: 12.1.)
-- **Import bonuses** body `{ rows: [ { code, points, name, description } ] }`: same re-check, upsert
-  on `code`, `sort_order` = row order. **Import combos** body `{ rows: [ { combo_code, member_code } ] }`:
+- **Import bonuses** body `{ rows: [ { code, points, name, description, lat, lon } ] }`: same re-check
+  (location problems as `Row <n>: latitude must be from -90 to 90, like 31.99015 or N31 59.409`, `Row <n>: enter both
+  latitude and longitude, or neither`), upsert on `code`, `sort_order` = row order. A blank or missing
+  `name`, `description` or location keeps what an existing bonus has (`coalesce`); new bonuses get null.
+  Only the edit form clears them. **Import combos** body `{ rows: [ { combo_code, member_code } ] }`:
   re-check (both codes exist, combo not in its own list, no duplicate pair), then delete all
   `combo_members` and insert the rows in one batch.
+- **Coordinates** (`worker/coords.ts` `parseCoord(value, 'lat' | 'lon')`; the same code without types
+  is `web/staff/coords.js`, and `tests/shared/coords-cases.json` checks both). Accepted, with or
+  without the degree sign and the minute (`'`) and second (`"`) marks, including the curly and
+  prime forms GPS units and map sites paste: decimal degrees (`31.99015`, `-81.0854`, `+12.5`);
+  degrees and decimal minutes (`N31 59.409`, `N31° 59.409'`, `31°59.409'N`, `81 5.123 W`);
+  degrees, minutes and seconds (`N31 59 24.5`). A letter N / S (latitude) or E / W (longitude), any
+  case, may come first or last; S and W are negative. Refused: the wrong letter for the axis, a letter
+  and a sign together, two letters, minutes or seconds of 60 or more, decimals on any number but the
+  last, more than 3 numbers, commas, exponents, other text. Stored as decimal degrees rounded to 6
+  places; the range check (-90..90, -180..180) comes after.
 - **Set combo** `PUT .../combos/<CODE>` body `{ members: [codes] }`: codes upper/trimmed, blanks and
   duplicates dropped. Combo bonus must exist (`'Bonus <CODE> not found. Add the combo as a bonus first.'`),
   not in its own list (`'A combo cannot include itself.'`), every member exists
@@ -570,7 +613,7 @@ One private bucket, three key prefixes:
 |---|---|---|
 | `claims/r<rider id>/<client_id>.<ext>` | rider claim photos | that rider (5.4), scorers |
 | `claims/staff/<uuid>.<ext>` | photos staff added | that rider if on their claim, scorers |
-| `scout/<CODE>/<client_id>.<ext>` | scouter candidates (12.1) | the scouter who sent it, admins |
+| `scout/<CODE>/<client_id>.<ext>` | scouter candidates (12.1) | admins; every scouter while it is in the pool (waiting or approved); the sender always |
 | `bonus/<CODE>/<uuid>.<ext>` | reference photos | everyone, via `/photos/ref/<key>` |
 
 - Upload checks: size 1 byte to 10 MB (`'Photos must be under 10 MB.'`, 413); `Content-Type` one of
@@ -583,8 +626,9 @@ One private bucket, three key prefixes:
   Reference photos `Cache-Control: public, max-age=31536000, immutable` (names are random, a new
   photo gets a new name). `/photos/ref/<key>` only serves keys starting `bonus/` that are some
   bonus's current `ref_photo_path` or an approved candidate's `ref_path`, else 404.
-- `GET /api/staff/photo?path=`: `claims/...` for scorers; `scout/...` for admins and for the scouter
-  who sent that candidate; anything else 404 `Photo not found.`
+- `GET /api/staff/photo?path=`: `claims/...` for scorers; `scout/...` for admins, for any scouter while
+  that candidate is `pending` or `approved`, and for the scouter who sent it (any status); anything
+  else 404 `Photo not found.`
 - Copy (candidate approval, 12.1): read the scout object, write it to `bonus/<CODE>/<uuid>.<ext>`.
 - Deletes happen only after the row change that stops using the file has succeeded.
 
@@ -661,6 +705,11 @@ Small rules and messages the sections above leave open. Same status rules as 5.1
   `ext` is the file's own extension if it is 1-5 letters/digits, else `jpg`. Canvas re-encoding drops
   photo metadata (intended for now).
 - `newId()`: `crypto.randomUUID` with a `getRandomValues` fallback.
+- `mapsUrl(lat, lon)`: `https://www.google.com/maps/search/?api=1&query=<lat>,<lon>` (opens the map
+  app on phones, or the map site). `locationHtml(lat, lon)`: `<a class="map-link" target="_blank"
+  rel="noopener noreferrer">Open in Maps</a>` plus the two numbers, or `''` when the bonus has no
+  location. Used on the rider, scout, scorer and Bonuses pages. A link is not a script, so the CSP is
+  unchanged.
 - `currentStaff()`: `api('/api/staff/me')` -> `{ email, role, isScorer, isAdmin, isScouter, scouterName }`.
   On a page outside `/staff/` a sign-in redirect just means `{ email: null }` (not signed in).
 - `notOnList(container, email, list)`: the "not on the list" card (wording per page below).
@@ -710,7 +759,8 @@ consideration in section 10.)
 Title and heading "SNAFU Rally" (HTML text, not part of the picture), "Bonus claims and scoring",
 over the picture `web/img/splash.jpg` (a CSS background; on wide screens the picture fills the left
 side and the cards sit on the right). An error message (below) shows under the title. A Riders card (open the personal link
-the staff sent; ask staff to send it again if lost) with a Leader board button, and a Rally staff
+the staff sent; ask staff to send it again if lost) with a Leader board button (`#board-link`; hidden
+when `GET /api/public/leaderboard` answers `hidden`, 5.5), and a Rally staff
 card with links to scorer review, activity, admin, `Bonuses (admins)`, `Scouting (reference photos)`
 (staff links go to `/staff/...`). Then the dev sign-in box (7.5).
 
@@ -736,8 +786,8 @@ always come from this list, never from the address. The page then drops `?error=
   `N bonus(es) approved`, `N waiting for review` (pending and not counted), `includes a X% penalty`.
   Below it a `Leader board` link to `leaderboard.html`, opened in a new tab (`target="_blank"`,
   `rel="noopener noreferrer"`: a Home Screen link may have no back button, and the address holds the
-  token). The card, link included, is hidden if `session.score` is null (score hidden by the admin,
-  which also closes the public leader board).
+  token). The link is hidden when `shows_leaderboard` is false. The card, link included, is hidden if
+  `session.score` is null (score hidden by the admin).
 - If claims closed: warn message `'Claims are closed.'`
 - **List view**: tabs `To get`, `Claimed`, `All`, each with a count. "Claimed" = counted, approved,
   pending or denied. "To get" = not claimed, or denied with
@@ -752,7 +802,9 @@ always come from this list, never from the address. The page then drops `?error=
   received `Received`.
 - **Claim view** (tap a bonus): back link "<- All bonuses", code + name,
   `<pts> pts - X of N attempts used`,
-  description, a **Show reference photo** button when the bonus has `ref_photo` (loads it on tap into
+  description, the location (`#c-loc`: `Open in Maps` link, new tab, and the numbers; hidden when the
+  bonus has none), a **Show reference photo** button when the bonus has `ref_photo` (only an approved
+  photo; loads it on tap into
   `#c-ref-img`; toggles to "Hide reference photo"; failure shows `The photo could not load. Try again when you have signal.`
   and resets), then **Your submissions** (`#c-history`, hidden when empty):
   - history entries, newest first: status badge (`Approved` / `Waiting for review` / `Denied` /
@@ -790,7 +842,8 @@ always come from this list, never from the address. The page then drops `?error=
   and name, `Submitted <time> by <who>` plus `- photo file time <time>`, note, and for decided claims a
   status badge, decider, time and reason.
 - **Claim dialog** (`<dialog id="claim-dlg">`): clicking a claim photo or its bonus title (cards and
-  table) opens it: code, name, points, rider, submitted time and by, note, then **Submitted photo** and
+  table) opens it: code, name, points, rider, submitted time and by, note, `Bonus location: <map link>`
+  when the bonus has one, then **Submitted photo** and
   **Reference photo** side by side (stacked under 640px; each opens full size in a new tab), or
   `No reference photo for this bonus. An admin can add one.`, decided line, and the same actions as the
   card. Deny without reason warns inside the dialog. A decision closes the dialog and refreshes.
@@ -853,21 +906,28 @@ admin.html has a Scouters card (12.5). The CSV checks and edit dialog code are s
 - Loads `../vendor/papaparse.min.js`. `main.wide`. Scorer but not admin -> nav +
   `The admin page is for rally admins only. You can review claims on the Review page.` Not a scorer ->
   `<email> is not on the scorer list.` The Worker refuses the same calls (5.3).
-- **Event** card: event name, attempts allowed (1-10), claims open checkbox, and "Rider page shows":
-  **Score** (`rider_sees_score`; off also hides the public leader board) and **Approved / denied and deny
-  reasons** (`rider_sees_status`; off: every submission shows as "Received"); Save -> `PUT /api/staff/settings`.
+- **Event** card: event name, attempts allowed (1-10), photos per bonus (`#s-photos`, 1-20, the pool
+  size, 12.1), claims open checkbox, **Public leader board** checkbox (`#s-board`, `public_leaderboard`;
+  off: only scorers and admins see it, on the staff pages), and "Rider page shows": **Score**
+  (`rider_sees_score`, the rider's own score; it does not change the public board) and **Approved /
+  denied and deny reasons** (`rider_sees_status`; off: every submission shows as "Received");
+  Save -> `PUT /api/staff/settings`.
 - **Import from CSV** card, one section per kind with file input, Import button (disabled until valid)
   and preview. Header matching is case-insensitive; first alias is the Google Sheets header:
 
   | Kind | Field: accepted headers | Required |
   |---|---|---|
   | riders | rider_number: `rider number`, `rider #`, `number`; name: `name`, `rider name`; email: `email` | rider_number, name |
-  | bonuses | code: `bonus id`, `code`, `bonus code`; points: `points`; name: `name`, `bonus name`; description: `description`, `details` | code, points |
+  | bonuses | code: `bonus id`, `code`, `bonus code`; points: `points`; name: `name`, `bonus name`; description: `description`, `details`; lat: `latitude`, `lat`; lon: `longitude`, `lon`, `lng`, `long` | code, points |
   | combos | combo_code: `combo id`, `combo`, `combo code`; member_code: `member bonus id`, `member`, `member code` | combo_code, member_code |
 
   Missing column: `Missing column: <names>. Found: <headers>`. Skip blank rows. Validation messages
   use spreadsheet row numbers (`Row <i+2>: ...`): rider number not a whole number, blank name,
-  duplicate rider; bonus code format, points not a whole number, duplicate code; combo/member not an
+  duplicate rider; bonus code format, points not a whole number, duplicate code, latitude / longitude
+  not readable or out of range (`Row <n>: latitude "<x>" is not from -90 to 90, like 31.99015 or
+  N31 59.409`; longitude: `... is not from -180 to 180, like -81.0854 or W081 05.123`; read with
+  `web/staff/coords.js`, the same rules as the Worker, 5.7) or only one of them (`Row <n>: enter both latitude and longitude, or neither`);
+  blank name, description or location cells are allowed and keep the saved values (5.7); combo/member not an
   imported bonus (checked against `GET /api/staff/bonuses`), combo includes itself, duplicate pair.
   Show up to 20 errors (`...and N more`) or `<n> rows look good. Click Import.`, plus an 8-row preview
   table. Normalize: emails lower case, codes upper case. The import routes check everything again (5.7).
@@ -1232,23 +1292,31 @@ ARSN,WXYZ
 ## 12. Scouters and the Bonuses page
 
 Before the rally, volunteers called **scouters** visit each bonus location and take the reference
-photo that riders and scorers compare against. A scouter's photo is only a **candidate** until an
-admin approves it. On approval it becomes the bonus reference photo (`bonuses.ref_photo_path`), and
-the bonus closes on every scouter's page. Bonus setup lives on the admins-only `staff/bonuses.html`,
-which holds the review queue for scouter photos.
+photo that riders and scorers compare against. Each bonus has a **photo pool**: scouters (and admins,
+with the bulk upload on the Bonuses page) send photos into it, up to `settings.max_ref_photos`
+(default 5). An admin approves the best one; it becomes the bonus reference photo
+(`bonuses.ref_photo_path`), the only one riders see. The other photos stay in the pool, so the admin
+can switch to one of them later. Bonus setup lives on the admins-only `staff/bonuses.html`, which
+holds the review queue.
 
 Decisions:
 - Scouters sign in through Cloudflare Access like scorers. Admins add them on the admin page (no SQL).
 - Only admins approve or reject candidates (only admins change bonuses).
-- A bonus **needs a reference photo** exactly when `points >= 0`, it is not a combo, and
-  `ref_photo_path is null`. No separate "done" flag exists. If an admin removes a reference photo, the
-  bonus opens for scouting again.
-- Unapproved photos stay private in R2 at `scout/<CODE>/<client_id>.<ext>`. Only admins and the
-  scouter who sent a photo can read it. Approving **copies** the file to `bonus/<CODE>/<uuid>.<ext>`
-  and points `bonuses.ref_photo_path` at the copy; the Worker does the copy and the row changes in one
-  request. The private original stays as the record of what the scouter sent.
-- Scouter pages learn about other scouters' approvals by polling every 30 s and on returning to the
-  page. The server refuses a photo for a bonus that is already done, so a stale page cannot sneak one in.
+- A bonus **takes photos** when `points >= 0` and it is not a combo. It **needs a reference photo**
+  when it also has `ref_photo_path is null`, and is **done** once it has one. No separate "done" flag
+  exists. If an admin removes a reference photo, the bonus is needed again.
+- The **pool** of a bonus is its candidates with status `pending` (waiting) or `approved` (the
+  reference photo). A full pool (`max_ref_photos` reached) takes no more photos; rejecting one makes
+  room. A done bonus keeps taking photos until its pool is full (the admin may pick a better one).
+- A scouter sees every photo in each bonus's pool, with the sender's name (never the email; an admin
+  who is not a scouter shows as `Rally admin`), plus their own rejected photos with the reason.
+- Photos stay private in R2 at `scout/<CODE>/<client_id>.<ext>` (admins, scouters while in the pool,
+  the sender always). Approving **copies** the file to `bonus/<CODE>/<uuid>.<ext>` and points
+  `bonuses.ref_photo_path` at the copy; the Worker does the copy and the row changes in one request.
+  The private original stays, so the photo can be approved again later.
+- Riders see only the approved reference photo, and nothing until one is approved.
+- Scouter pages learn about other scouters' photos and approvals by polling every 30 s and on
+  returning to the page. The server refuses a photo for a full pool, so a stale page cannot sneak one in.
 - Someone can be a scorer and a scouter at the same time; the two lists are independent.
 
 ### 12.1 Database and routes
@@ -1267,34 +1335,39 @@ Decisions:
 - `note text check (note is null or length(note) <= 500)`
 - `taken_at text`, `submitted_by text not null` (scouter email), `submitted_at` time
 - `status text not null default 'pending' check (status in ('pending', 'approved', 'rejected', 'closed'))`.
-  `closed` = no longer needed: another photo became the reference photo, or this approved photo was
-  later replaced or removed.
+  `closed` is no longer set (0002 put every closed row back to `pending`); it used to mean another
+  photo became the reference photo, or this approved photo was later replaced or removed.
 - `decided_by text`, `decided_at text`, `reason text check (reason is null or length(reason) <= 500)`
-- Indexes: `ref_candidates_bonus_idx (bonus_code, status)`; unique partial
-  `ref_candidates_one_pending on ref_candidates (bonus_code, submitted_by) where status = 'pending'`
-  (one waiting photo per scouter per bonus).
+- Index `ref_candidates_bonus_idx (bonus_code, status)`. The unique partial index
+  `ref_candidates_one_pending` was dropped by 0002 (several waiting photos per scouter are fine).
 
-**Trigger** `bonuses_ref_photo_changed` (AFTER UPDATE OF `ref_photo_path` on bonuses, when
-`old.ref_photo_path is not new.ref_photo_path`):
-- Approved candidates for that bonus whose `ref_path is not new.ref_photo_path` become `closed`.
-- When the new path is not null, pending candidates for that bonus become `closed` with reason
-  `'Another photo was chosen as the reference photo.'`.
-- `decided_by = coalesce(new.updated_by, 'system')`, `decided_at = now` on rows it closes.
-This one rule covers both an approved scouter photo and an admin uploading a photo on the bonus edit
-form. Removing a photo leaves pending candidates pending (they are wanted again).
+**Trigger** `bonuses_ref_photo_changed` (0002; AFTER UPDATE OF `ref_photo_path` on bonuses, when
+`old.ref_photo_path is not new.ref_photo_path`): approved candidates for that bonus whose
+`ref_path is not new.ref_photo_path` go back to `pending` (`decided_by`, `decided_at`, `reason` set to
+null). `ref_path` stays, so the scouter board still counts the photo as approved once. Waiting photos
+are never changed. This one rule covers approving another pool photo, an admin uploading a photo on
+the bonus edit form, and removing the photo: the photo it replaces goes back into the pool.
 
 **`GET /api/staff/scout/session`**:
 ```
 { event_name,
   me: { email, name },
-  bonuses: [ { code, name, points, description,
+  max_photos,                 // settings.max_ref_photos
+  bonuses: [ { code, name, points, description, lat, lon,
                done,          // ref_photo_path is not null
                ref_photo,     // /photos/ref/<key> when done, else null
                waiting,       // pending candidates for this bonus from anyone
-               mine: [ { status, submitted_at, photo_url, reason } ] } ] }   // this scouter's, newest first
+               in_pool,       // pending + approved
+               full,          // in_pool >= max_photos
+               photos: [ { status, submitted_at, photo_url, sender, mine, reason } ] } ] }
 ```
-Bonuses: only `points >= 0` and not combos, ordered `sort_order` (nulls last), then `code`. Other
-scouters' photos and emails are never included, only the `waiting` count.
+Bonuses: only `points >= 0` and not combos, ordered `sort_order` (nulls last), then `code`. `photos`:
+every pool photo (anyone's) plus this scouter's own rejected or closed ones; approved first, then
+newest first. `sender` is the scouter's name, or `Rally admin` for someone not on the scouter list;
+`mine` is true for this scouter's own; `reason` only on their own. Emails are never included.
+
+Upload and submit are for scouters and admins (`scouter_or_admin`): the Bonuses page bulk upload uses
+them (12.4), with `submitted_by` the admin's email.
 
 **`PUT /api/staff/scout/photo/<CODE>/<client_id>.<ext>`**: code format, UUID, upload checks (5.8);
 key `scout/<CODE>/<client_id>.<ext>`; an existing key is a retry (no overwrite). Reply `{ path }`.
@@ -1304,25 +1377,27 @@ key `scout/<CODE>/<client_id>.<ext>`; an existing key is a retry (no overwrite).
    `{ candidate_id, status, duplicate: true }`.
 2. Code (upper/trim) unknown -> `'Unknown bonus code <CODE>.'`; penalty or combo ->
    `'Bonus <CODE> does not need a reference photo.'`
-3. Bonus already has a reference photo ->
-   `'Bonus <CODE> already has an approved reference photo. Thanks - pick another one.'`
+3. The pool is full (pending + approved >= `max_ref_photos`) ->
+   `'Bonus <CODE> already has <n> photos, the most allowed. Thanks - pick another one.'`
+   (`1 photo` when the limit is 1). A reference photo by itself does not refuse.
 4. Path not exactly `scout/<CODE>/<name>.<ext>` for this code, or not in R2 ->
    `'Photo is not in the folder for bonus <CODE>.'`
-5. This scouter already has a pending photo for it -> `'Your photo for <CODE> is already waiting for review.'`
-6. Insert (`note` trimmed, empty -> null; `submitted_by` = email); reply
-   `{ candidate_id, status: 'pending', duplicate: false }`. Rules 3 and 5 are repeated in the insert's
-   `where` (5.3).
+5. Insert (`note` trimmed, empty -> null; `submitted_by` = email); reply
+   `{ candidate_id, status: 'pending', duplicate: false }`. Rule 3 is repeated in the insert's
+   `where` (5.3), so two sends at once cannot both take the last place.
 
 **`GET /api/staff/admin/candidates?view=pending|decided`**: pending, oldest first, each with code, bonus
-name, description, `photo_url`, `current_ref_url` (or null), scouter name and email, `submitted_at`,
-`taken_at`, note. Decided: latest 100 by `decided_at`: decided time, status, bonus, scouter, decided by, reason.
+name, description, `photo_url`, `current_ref_url` (or null), scouter name (`Rally admin` when the
+sender is not on the scouter list) and email, `submitted_at`, `taken_at`, note. The approved photo is
+not in this list: it is the `current_ref_url`. Decided: latest 100 by `decided_at`: decided time, status, bonus, scouter, decided by, reason.
 
 **`POST /api/staff/admin/candidates/<id>/decide`** body `{ approve, reason }`:
 - Not found -> `'Photo not found.'`; not pending -> `'This photo was already decided.'`; reject with a
   blank reason -> `'Enter a reason to reject.'` (the scouter sees it). Reject: status `rejected`.
 - Approve: copy the scout file to `bonus/<CODE>/<uuid>.<ext>`; then one batch: the candidate becomes
   `approved` with `ref_path` (guarded `where status = 'pending'`) and the bonus gets
-  `ref_photo_path = ref_path`, `updated_by = email` (the trigger closes the rest). If the batch fails or
+  `ref_photo_path = ref_path`, `updated_by = email` (the trigger puts the photo it replaces back into
+  the pool; the other waiting photos stay as they are). If the batch fails or
   the candidate was decided meanwhile, delete the copy and reply the message. After success delete the
   replaced reference file, if any. Reply `{ status, replaced }` (`replaced` true when a photo was replaced).
 
@@ -1336,8 +1411,9 @@ keeps their candidates.
 above, `sent`, `finish = rank() over (order by approved desc)`, ordered by finish then name. Names
 only, no emails. This is the scouter board; it has nothing to do with the rider leader board.
 
-The decided fields on the row are the audit for candidates (no events table). There is no revert: to
-undo an approval, remove or replace the photo on the bonus edit form, and the bonus reopens or changes.
+The decided fields on the row are the audit for candidates (no events table). There is no revert
+button: to switch, approve another photo from the pool; to undo an approval, remove the photo on the
+bonus edit form (the bonus is needed again and the photo waits in the pool).
 
 `delete-all` of bonuses and deleting one bonus remove its candidates (cascade); files stay in R2.
 
@@ -1353,53 +1429,63 @@ undo an approval, remove or replace the photo on the bonus edit form, and the bo
   reference photo.`
 - **List view**: tabs `Needed (n)` (default), `Done (n)` and `Leader board`, search by code or name, tab
   remembered as `scout_tab`. Each bonus row: code, name, points and a badge:
-  - Needed: `Your photo is waiting for review` (own pending); `Rejected - send another` (latest own
-    is rejected); `<n> photo(s) from other scouters waiting` (waiting from others only, so the scouter
-    can choose another bonus); otherwise no badge.
-  - Done: `Done` badge, row dimmed (`.bonus-btn.done`). Opening one shows the approved photo and
-    the done message, with no form.
+  - Needed: `Full - waiting for the admin` (pool full); `Your photo is waiting for review` (latest
+    own is pending); `Rejected - send another` (latest own is rejected); `<n> photo(s) waiting` (from
+    anyone, so the scouter can choose another bonus); otherwise no badge.
+  - Done: `Done` (or `Done - full`) badge, row dimmed (`.bonus-btn.done`). Opening one shows the
+    approved photo and `This bonus has a reference photo. You can still send a better one.` with the
+    form, unless the pool is full.
   - Empty: `Every bonus has a reference photo. Thank you!` / `No bonuses are done yet.` /
     `No bonuses match.`
 - **Leader board** tab (search box and bonus list hidden): `GET /api/staff/scout/leaderboard` loaded when
   the tab opens and on each reload while it is open (not before); table Place, Scouter, Approved (bold),
   Sent, the signed-in scouter's row highlighted (`tr.attention`, matched by name); help text says one
   point per approved photo and that this is not the rider leader board; empty `No scouters yet.`
-- **Bonus view** (tap): back link, code, name, points, description, the approved photo when done,
-  **Your photos** (own history: status badge, sent time, `Reason: <reason>` for rejected/closed, the
-  photo from `photo_url`), then the form: photo input `accept="image/*"` (required), optional note
-  (max 500), big `Send photo` button. The form is hidden with a message when the bonus is done
-  (`This bonus already has a reference photo.`) or own photo is pending (`Your photo is waiting for review.`).
+- **Bonus view** (tap): back link, code, name, points, description, the location (`Open in Maps` link
+  and the numbers, 6.2 `locationHtml`, only when the bonus has one), the approved photo when done,
+  **Photos for this bonus** with `<in_pool> of <max> photos for this bonus so far.` and each photo
+  (status badge `Approved - the reference photo` / `Waiting for review` / `Rejected`, `from <name>` or
+  `from you`, sent time, `Reason: <reason>` on own rejected ones, the photo from `photo_url`), then the
+  form: photo input `accept="image/*"` (required), optional note (max 500), big `Send photo` button.
+  A scouter may send several photos for one bonus. The form is hidden only when the pool is full:
+  `This bonus has <max> photo(s), the most allowed. Thanks - pick another one.`
 - **Submit flow** (retry-safe draft, kept in memory): a draft with `clientId = newId()`; shrink with
   `shrinkImage`; `PUT /api/staff/scout/photo/<CODE>/<clientId>.<ext>` (remember the path);
   `POST /api/staff/scout/submit` with `taken_at` from `file.lastModified`. On error keep the draft and
   show `errorText` (tapping Send again reuses the upload and the client id). On success: reload, back to
-  the list, `Sent: <CODE>. An admin will review it.` If the reply says the bonus already has a photo,
-  show that message, reload, and drop the draft.
+  the list, `Sent: <CODE>. An admin will review it.` If the reply says the pool is full (`the most
+  allowed`), show that message, reload, back to the list, and drop the draft.
 - **Staying current**: reload the session every 30 s while visible and no photo is chosen but
   unsent (so a half-filled form is never disturbed), on `visibilitychange` to visible, and after each
-  submit. A reload keeps the open bonus view (and any draft). A bonus another scouter got approved moves
-  to Done within 30 s; if it is open in the bonus view, the form is replaced by the done message.
+  submit. A reload keeps the open bonus view (and any draft). A bonus that gets approved moves to Done
+  within 30 s; one whose pool fills up loses its form.
 
 ### 12.4 `staff/bonuses.html` (admins only)
 - Same not-admin handling as admin.html (with `Bonuses` in the messages). Loads PapaParse. `main.wide`.
 - Tabs (remembered as `bonuses_tab`, `role="tab"`): **Photos to review (n)**, **Bonuses**, **Combos**,
   **Import**. Under the heading on every tab: `<done> of <total> bonuses have a reference photo.`
-- **Photos to review**: pending candidates, oldest first. Each card: code, name, description,
-  **Scouter photo** and **Current reference photo** side by side (the `compare` layout; `None yet` when
-  there is none), scouter name and email, sent time, photo file time, note, then Approve (green), reason
+- **Photos to review**: the waiting photos of every pool, grouped by bonus. Bonuses with no reference
+  photo come first (badge `Needed`), then those that have one (badge `Has a reference photo`), each by
+  code; photos oldest first in a group. Help text: the pool size (from `GET /api/staff/settings`), that
+  the approved photo is the one riders and scorers see, that the others stay in the pool so the admin
+  can switch later, and that rejecting makes room. Each group: code, name, description, location
+  link. Each card: **Photo in the pool** and **Current reference photo** side by side (the `compare`
+  layout; `None yet` when there is none), scouter name and email, sent time, photo file time, note, then Approve (green), reason
   input (placeholder says the scouter sees it), Reject (red). A Refresh button reloads the queue.
   Results: `Approved the photo for <CODE>.` / `Rejected a photo for <CODE>.` Approving when a reference
   photo exists asks `Replace the current reference photo for <CODE>?`. Errors show on that card. Reject
-  without a reason focuses the input and warns. Several photos for one bonus are grouped under that
-  bonus, so the admin picks the best one and the others close themselves. Checkbox
+  without a reason focuses the input and warns. Approving another photo puts the replaced one back
+  into the group. Checkbox
   `Show decided photos (latest 100)` shows a table: Decided, Status (`Approved` / `Rejected` / `Closed`),
   Bonus, Scouter, Decided by, Reason. Auto-refresh every 30 s while visible, skipped while a reason
   input has text or focus. Empty: `No scouter photos waiting.`
 - **Bonuses**: "Add bonus". Columns Photo (thumb linking to the full photo, or `none`), Code, Name,
-  Points, Order, Description, **Photo status** (`Approved` with thumb / `<n> waiting` / `Needed` /
+  Points, Order, Description, **Location** (`Open in Maps` link and the numbers, or `none`),
+  **Photo status** (`Approved` with thumb and `<n> more waiting` / `<n> waiting` / `Needed` /
   `not needed` for combos and penalties), Edit / Delete (confirm). A `Needs a photo only` checkbox
   filter. **Edit dialog** (`<dialog id="edit">`): code (read-only when editing: renaming is delete +
-  add), name, points (whole), order, description, reference photo file (shrunk with `shrinkImage`, then
+  add), name, points (whole), order, description, latitude and longitude (optional, decimal degrees,
+  `inputmode="decimal"`; the Worker checks them, 5.7), reference photo file (shrunk with `shrinkImage`, then
   `PUT .../bonuses/<CODE>/photo` after the fields save), current photo with "Remove the reference
   photo" checkbox (`DELETE .../photo`).
 - **Downloading reference photos** (Bonuses tab): `Download all reference photos (.zip)` button, and a
@@ -1417,7 +1503,16 @@ undo an approval, remove or replace the photo on the bonus edit form, and the bo
 - **Combos**: "Add combo". Columns Combo, Name, Points, Bonuses in it, Edit / Delete (confirm; sets an
   empty list; the combo bonus stays). Edit: combo code (read-only when editing; datalist of bonus
   codes), members as codes separated by commas or spaces.
-- **Import**: the bonus and combo CSV sections (6.8).
+- **Import**: the bonus and combo CSV sections (6.8), and **Bonus photos, many at once**: a file input
+  (`accept="image/*" multiple`). Each file's bonus code is the first 4 characters of its name, upper
+  case (`bulkCode` in setup.js; `abcd-2.jpg`, `ABCD 2.png`, `ABC1.jpg`). On choosing, the list shows
+  each file with its code, or `Skipped` and why: `the name does not start with a bonus code`,
+  `there is no bonus <CODE>`, `bonus <CODE> does not need a reference photo`; message
+  `<n> of <m> photo(s) match a bonus. Click Send to the pool.` **Send to the pool** sends each match
+  in turn like a scouter photo (shrink, `PUT /api/staff/scout/photo/...`, `POST /api/staff/scout/submit`
+  with note `File <name>`), progress `Sending photo <i> of <n>...`, then
+  `Sent <n> photo(s) to the pool.` plus `<k> could not be sent (listed below).` with each file and the
+  server message (for example a full pool). None is approved by itself.
 - Sorts remembered as `admin_sort_bonuses|combos` plus `bonuses_sort_decided`.
 
 ### 12.5 `staff/admin.html` Scouters card
@@ -1428,28 +1523,45 @@ scouters sign in on the phone they will use (Cloudflare emails them a code, or t
 see only the scout page. A line under the heading links to the Bonuses page.
 
 ### 12.6 Tests
-- Worker (`scout.test.ts`): (a) session lists only photo-needing bonuses with `done`, `waiting` and own
-  history, never other scouters' emails or photos; submit rules in order (retry by client id, unknown /
-  penalty / combo, already done, wrong folder or missing file, one pending each); non-scouters, scorers
-  and anon refused. (b) review: only admins decide; reject needs a reason; approve copies the file, sets
-  `ref_photo_path` to the copy, closes other pending candidates and deletes the replaced file; a
-  candidate decided meanwhile leaves no copy behind; an admin upload on the bonus closes pending ones;
-  removing the photo reopens the bonus and closes the approved candidate but not pending ones; the
-  scouter board counts approved photos (also replaced ones), names only, refused for scorers and anon;
-  deleting a bonus removes its candidates.
-- Browser: (a) scout: needed / done tabs and badges, own history with reason and photo, send with retry
-  after a dropped connection (one upload, same client id); (b) a send refused because the bonus is done
-  returns to the list; the 30 s check moves a bonus approved elsewhere to Done; (c) leader board loads
-  only when opened, ranks by approved, highlights me, tab remembered; (d) not-a-scouter message, Bonuses
-  page refuses scorers; (e) bonuses page: review card shows both photos and the scouter, decided list,
-  reject needs a reason, approve confirms the replace; (f) edit / combos / photo status column and
-  filter, bonus CSV import; (g) download names are the code in lower case, extension from the key;
+- Worker (`scout.test.ts`): (a) session lists only photo-taking bonuses with `done`, `waiting`,
+  `in_pool`, `full`, location and the pool (other scouters' waiting photos by name, own rejected with
+  the reason, never another's rejected photo or anyone's email); submit rules in order (retry by client
+  id, unknown / penalty / combo, wrong folder or missing file, several photos per scouter, also once
+  done, the pool limit and its message, a rejected photo makes room); two sends at once cannot both take
+  the last place; admins may send (shown as `Rally admin`); non-scouters, scorers and anon refused.
+  (b) review: only admins decide; reject needs a reason; approve copies the file, sets
+  `ref_photo_path` to the copy, keeps the other photos in the pool and deletes the replaced file;
+  approving another pool photo swaps them (the old one waits again, its copy is gone, it can be chosen
+  again); a candidate decided meanwhile leaves no copy behind; an admin upload on the bonus leaves the
+  pool alone; removing the photo reopens the bonus and puts the approved candidate back in the pool;
+  every scouter sees a pool photo, only the sender a rejected one; the scouter board counts approved
+  photos (also replaced ones), names only, refused for scorers and anon; deleting a bonus removes its
+  candidates.
+- Worker (`schema.test.ts`, `admin.test.ts`, `rider.test.ts`): settings defaults and checks for
+  `max_ref_photos` and `public_leaderboard`; location range checks and the both-or-neither rule on add,
+  edit and import; an import with blank name, description or location keeps the values; the public
+  board follows `public_leaderboard`, not `rider_sees_score`.
+- Worker (`coords.test.ts`) and files (`files.test.mjs`): every example in
+  `tests/shared/coords-cases.json` gives the same result from both coordinate readers, and the two
+  files hold the same code apart from the TypeScript types; add and import accept degrees and minutes.
+- Browser: (a) scout: needed / done tabs and badges, the pool with names and own reason, a done bonus
+  still takes photos, send with retry after a dropped connection (one upload, same client id); (b) a send
+  refused because the pool is full returns to the list and the form stays hidden; the 30 s check moves
+  a bonus approved elsewhere to Done; (c) leader board loads only when opened, ranks by approved,
+  highlights me, tab remembered; (d) not-a-scouter message, Bonuses page refuses scorers; (e) bonuses
+  page: review card shows both photos and the scouter, needed bonuses first, decided list, reject needs
+  a reason, approve confirms the replace; switching the approved photo puts the old one back in the
+  pool; (f) edit / combos / photo status column and filter, bonus CSV import; location in the table,
+  the edit dialog and the import (blank cells keep values); bulk upload matches files by code, skips
+  the rest with the reason, sends into the pool without approving, and lists files refused by a full
+  pool; (g) download names are the code in lower case, extension from the key;
   (h) the zip holds every photo under its bonus code with correct checksums plus not-included.txt, and
   a single download has the same name; (i) a failed photo is listed and the rest still zip; (j) admin
   scouters card add (duplicate explained) / list / delete; nav shows Scout / Bonuses only to the right
-  people, and no rider leader board link for a scouter-only person.
+  people, and no rider leader board link for a scouter-only person; (k) map links on the scout and
+  rider pages; riders see only an approved photo.
 - Security: a scouter gets nothing from scorer, admin or rider routes; uploads only under
-  `scout/<CODE>/`; reads only their own scouter photos (not another scouter's, not rider photos);
+  `scout/<CODE>/`; reads scouter photos only while they are in a pool or their own (never rider photos);
   cannot overwrite a file; anon and scorers cannot read `scout/` photos; the scouter board has only
   finish, name, approved, sent; hostile text as scouter name, note and reason renders as text.
 

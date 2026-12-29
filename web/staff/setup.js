@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Shared by the admin pages (admin.html, bonuses.html): CSV import, the edit dialog, error wording.
 import { $, esc, api, errorText, showMessage, SIGNED_OUT } from '../lib.js';
+import { parseCoord } from './coords.js';
 export { ago } from '../lib.js';
 
 // Column headers accepted for each import (lower case). The first name is what the
@@ -13,7 +14,10 @@ export const KINDS = {
   },
   bonuses: {
     title: 'Bonuses (Bonus Master)',
-    cols: { code: ['bonus id', 'code', 'bonus code'], points: ['points'], name: ['name', 'bonus name'], description: ['description', 'details'] },
+    cols: {
+      code: ['bonus id', 'code', 'bonus code'], points: ['points'], name: ['name', 'bonus name'],
+      description: ['description', 'details'], lat: ['latitude', 'lat'], lon: ['longitude', 'lon', 'lng', 'long'],
+    },
     required: ['code', 'points'],
   },
   combos: {
@@ -78,7 +82,15 @@ async function validate(kind, rows) {
       if (seen.has(r.code)) errs.push(`Row ${i + 2}: ${r.code} appears twice`);
       seen.add(r.code);
       r.points = Number(r.points); r.sort_order = i + 1;
+      // Blank (or no column): the import keeps what the bonus already has.
       r.name = r.name || null; r.description = r.description || null;
+      // Decimal degrees, or degrees and minutes like N31 59.409 (coords.js).
+      const lat = parseCoord(r.lat, 'lat');
+      const lon = parseCoord(r.lon, 'lon');
+      if (lat !== null && !(lat >= -90 && lat <= 90)) errs.push(`Row ${i + 2}: latitude "${r.lat}" is not from -90 to 90, like 31.99015 or N31 59.409`);
+      if (lon !== null && !(lon >= -180 && lon <= 180)) errs.push(`Row ${i + 2}: longitude "${r.lon}" is not from -180 to 180, like -81.0854 or W081 05.123`);
+      if ((lat === null) !== (lon === null)) errs.push(`Row ${i + 2}: enter both latitude and longitude, or neither`);
+      r.lat = lat; r.lon = lon;
     });
   } else {
     let data = [];
@@ -180,6 +192,15 @@ export function openEditor(title, fields, onSave, extra = '', onSaved = null) {
     await onSaved?.();
   });
   dlg.showModal();
+}
+
+// ---- Bonus photos, many at once ----
+
+// The bonus code a photo file is for: the first 4 characters of its name, in upper case
+// ("abcd-2.jpg" -> "ABCD"). Null when they are not a bonus code.
+export function bulkCode(name) {
+  const code = String(name || '').slice(0, 4).toUpperCase();
+  return CODE_RE.test(code) ? code : null;
 }
 
 // ---- Downloading reference photos ----

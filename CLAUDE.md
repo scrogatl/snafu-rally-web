@@ -60,8 +60,14 @@ Not yet done: SPEC 11 items 2-4 (a real deploy and real phones). Notes for later
 - Bonus codes: 4 letters, or 3 letters + 1 digit, upper case (DB check constraint).
 - Max attempts per bonus: setting, default 3.
 - Admin flags `rider_sees_score` / `rider_sees_status` hide the score or the results (all "received")
-  from riders. The rider session route does the hiding, not the page. Hiding the score also makes the
-  public leader board refuse; scorers use the staff leader board route.
+  from riders. The rider session route does the hiding, not the page. A separate flag
+  `public_leaderboard` makes the public leader board refuse (riders may still see their own score);
+  scorers use the staff leader board route.
+- Bonuses may have a location (`lat`, `lon`, both or neither); riders, scouters and scorers get an
+  "Open in Maps" link (Google Maps URL). Coordinates may be decimal degrees or degrees and minutes
+  (`N31 59.409`, with or without the marks); `worker/coords.ts` reads them, `web/staff/coords.js` is
+  the same code for the import preview, and `tests/shared/coords-cases.json` checks both. Stored as
+  decimal degrees. A bonus import keeps saved name, description and location when a cell is blank.
 - Writes that depend on a count or state repeat the condition in the SQL statement or run in one
   `db.batch()`, so two requests at once cannot both pass.
 - Staff writes need header `X-Rally: 1` and a same-origin `Origin` (CSRF guard). No CORS.
@@ -86,10 +92,14 @@ Not yet done: SPEC 11 items 2-4 (a real deploy and real phones). Notes for later
   Cloudflare Pages. Less rewrite, but Free projects pause after a quiet week (restorable for 90 days)
   and two providers must be up on rally day. Not chosen for this branch.
 - Scouters (SPEC section 12): volunteers on the `scouters` list send reference photo candidates from
-  `staff/scout.html`. Candidates stay private (`scout/...`, table `ref_candidates`) until an admin
-  approves one on `staff/bonuses.html`; the Worker copies the file to `bonus/...` and updates the rows in
-  one request. A bonus needs a photo when `points >= 0`, not a combo, and `ref_photo_path` is null.
-  Trigger `bonuses_ref_photo_changed` closes candidates that are no longer needed.
+  `staff/scout.html` into each bonus's **photo pool** (waiting + approved, at most setting
+  `max_ref_photos`, default 5; rejected ones leave it). Admins can bulk upload into the pools too (file
+  names start with the bonus code). Candidates stay private (`scout/...`, table `ref_candidates`; every
+  scouter sees pool photos by sender name) until an admin approves one on `staff/bonuses.html`; the
+  Worker copies the file to `bonus/...` and updates the rows in one request. Riders see only that one.
+  A bonus takes photos when `points >= 0` and not a combo, and needs one while `ref_photo_path` is
+  null. Trigger `bonuses_ref_photo_changed` (0002) puts a replaced approved photo back in the pool, so
+  the admin can switch; nothing closes waiting photos.
 
 ## Working style
 - Plain English in code and messages; ASCII only in code (no special characters).

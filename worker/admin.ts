@@ -7,6 +7,7 @@ import { all, batch, first, run } from './db';
 import { looksLikeEmail } from './auth';
 import { getSettings, settingsReply } from './settings';
 import { CODE_RE, put, readPhoto, remove } from './photos';
+import { parseCoord } from './coords';
 
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : typeof v === 'number' ? String(v) : '');
 const orNull = (v: string) => (v === '' ? null : v);
@@ -21,6 +22,22 @@ function whole(v: unknown): number | null {
   return null;
 }
 
+export const MSG_LAT = 'Latitude must be from -90 to 90, like 31.99015 or N31 59.409.';
+export const MSG_LON = 'Longitude must be from -180 to 180, like -81.0854 or W081 05.123.';
+export const MSG_LATLON_PAIR = 'Enter both latitude and longitude, or neither.';
+
+// Checks a bonus location (decimal degrees, or degrees and minutes: coords.ts).
+// Returns the problems (empty when fine) and the clean pair.
+function location(latIn: unknown, lonIn: unknown): { errs: string[]; lat: number | null; lon: number | null } {
+  const lat = parseCoord(latIn, 'lat');
+  const lon = parseCoord(lonIn, 'lon');
+  const errs: string[] = [];
+  if (lat !== null && !(lat >= -90 && lat <= 90)) errs.push(MSG_LAT);
+  if (lon !== null && !(lon >= -180 && lon <= 180)) errs.push(MSG_LON);
+  if (!errs.length && (lat === null) !== (lon === null)) errs.push(MSG_LATLON_PAIR);
+  return { errs, lat, lon };
+}
+
 // ---- Settings ----------------------------------------------------------------------------------
 
 export async function saveSettings(ctx: Ctx) {
@@ -33,11 +50,19 @@ export async function saveSettings(ctx: Ctx) {
     throw new RuleError(400, 'Attempts allowed must be a whole number from 1 to 10.');
   }
   const flag = (v: unknown) => (v === true || v === 1 ? 1 : 0);
+  // Settings added later keep their value when a request leaves them out.
+  const cur = await getSettings(ctx.env);
+  const photos = b.max_ref_photos === undefined ? cur.max_ref_photos : whole(b.max_ref_photos);
+  if (photos === null || photos < 1 || photos > 20) {
+    throw new RuleError(400, 'Photos per bonus must be a whole number from 1 to 20.');
+  }
+  const board = b.public_leaderboard === undefined ? cur.public_leaderboard : flag(b.public_leaderboard);
   await run(
     ctx.env.DB,
-    `update settings set event_name = ?, max_attempts = ?, claims_open = ?, rider_sees_score = ?, rider_sees_status = ?
+    `update settings set event_name = ?, max_attempts = ?, claims_open = ?, rider_sees_score = ?, rider_sees_status = ?,
+            max_ref_photos = ?, public_leaderboard = ?
       where id = 1`,
-    name, attempts, flag(b.claims_open), flag(b.rider_sees_score), flag(b.rider_sees_status),
+    name, attempts, flag(b.claims_open), flag(b.rider_sees_score), flag(b.rider_sees_status), photos, board,
   );
   return settingsReply(await getSettings(ctx.env));
 }
@@ -245,7 +270,9 @@ export async function importBonuses(ctx: Ctx) {
   const email = ctx.staff!.email;
   const errs: string[] = [];
   const seen = new Set<string>();
-  const clean: Array<{ code: string; points: number; name: string | null; description: string | null }> = [];
+  const clean: Array<{
+    code: string; points: number; name: string | null; description: string | null; lat: number | null; lon: number | null;
+  }> = [];
   rows.forEach((r, i) => {
     const code = str(r.code).toUpperCase();
     const points = whole(r.points);
@@ -253,16 +280,27 @@ export async function importBonuses(ctx: Ctx) {
     if (points === null) errs.push(`${rowNo(i)}: points "${str(r.points)}" is not a whole number`);
     if (seen.has(code)) errs.push(`${rowNo(i)}: ${code} appears twice`);
     seen.add(code);
-    clean.push({ code, points: points as number, name: orNull(str(r.name)), description: orNull(str(r.description)) });
+    const where = location(r.lat, r.lon);
+    for (const e of where.errs) errs.push(`${rowNo(i)}: ${e.charAt(0).toLowerCase()}${e.slice(1, -1)}`);
+    clean.push({
+      code, points: points as number, name: orNull(str(r.name)), description: orNull(str(r.description)),
+      lat: where.lat, lon: where.lon,
+    });
   });
   refuseIf(errs);
   await batch(
     ctx.env.DB,
     clean.map((b, i) => [
-      `insert into bonuses (code, points, name, description, sort_order, updated_by) values (?, ?, ?, ?, ?, ?)
-       on conflict (code) do update set points = excluded.points, name = excluded.name,
-         description = excluded.description, sort_order = excluded.sort_order, updated_by = excluded.updated_by`,
-      b.code, b.points, b.name, b.description, i + 1, email,
+      // A blank (or missing) name, description or location keeps what the bonus already has.
+      `insert into bonuses (code, points, name, description, lat, lon, sort_order, updated_by)
+       values (?, ?, ?, ?, ?, ?, ?, ?)
+       on conflict (code) do update set points = excluded.points,
+         name = coalesce(excluded.name, bonuses.name),
+         description = coalesce(excluded.description, bonuses.description),
+         lat = case when excluded.lat is null then bonuses.lat else excluded.lat end,
+         lon = case when excluded.lat is null then bonuses.lon else excluded.lon end,
+         sort_order = excluded.sort_order, updated_by = excluded.updated_by`,
+      b.code, b.points, b.name, b.description, b.lat, b.lon, i + 1, email,
     ]),
   );
   return { imported: clean.length };
@@ -305,7 +343,9 @@ function bonusFields(b: Record<string, unknown>) {
   const description = orNull(str(b.description));
   if (name && name.length > 200) throw new RuleError(400, 'Names can be at most 200 characters.');
   if (description && description.length > 2000) throw new RuleError(400, 'Descriptions can be at most 2000 characters.');
-  return { points, sort, name, description };
+  const where = location(b.lat, b.lon);
+  if (where.errs.length) throw new RuleError(400, where.errs[0]);
+  return { points, sort, name, description, lat: where.lat, lon: where.lon };
 }
 
 function codeParam(ctx: Ctx): string {
@@ -315,7 +355,7 @@ function codeParam(ctx: Ctx): string {
 }
 
 const bonusRow = (ctx: Ctx, code: string) =>
-  first(ctx.env.DB, 'select code, name, points, description, sort_order, ref_photo_path from bonuses where code = ?', code);
+  first(ctx.env.DB, 'select code, name, points, description, lat, lon, sort_order, ref_photo_path from bonuses where code = ?', code);
 
 export async function addBonus(ctx: Ctx) {
   const b = await readJson(ctx);
@@ -325,8 +365,8 @@ export async function addBonus(ctx: Ctx) {
   try {
     await run(
       ctx.env.DB,
-      'insert into bonuses (code, name, points, description, sort_order, updated_by) values (?, ?, ?, ?, ?, ?)',
-      code, f.name, f.points, f.description, f.sort, ctx.staff!.email,
+      'insert into bonuses (code, name, points, description, lat, lon, sort_order, updated_by) values (?, ?, ?, ?, ?, ?, ?, ?)',
+      code, f.name, f.points, f.description, f.lat, f.lon, f.sort, ctx.staff!.email,
     );
   } catch (err) {
     if (isUniqueOn(err, 'bonuses.code')) throw new RuleError(400, `Bonus ${code} is already used.`);
@@ -340,8 +380,8 @@ export async function editBonus(ctx: Ctx) {
   const f = bonusFields(await readJson(ctx));
   const changed = await run(
     ctx.env.DB,
-    'update bonuses set name = ?, points = ?, description = ?, sort_order = ?, updated_by = ? where code = ?',
-    f.name, f.points, f.description, f.sort, ctx.staff!.email, code,
+    'update bonuses set name = ?, points = ?, description = ?, lat = ?, lon = ?, sort_order = ?, updated_by = ? where code = ?',
+    f.name, f.points, f.description, f.lat, f.lon, f.sort, ctx.staff!.email, code,
   );
   if (!changed) throw new RuleError(404, `Bonus ${code} not found.`);
   return bonusRow(ctx, code);

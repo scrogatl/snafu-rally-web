@@ -307,13 +307,17 @@ test('admin: rider page flags load and save', async () => {
   assert.equal(await page.isChecked('#s-open'), true);
   assert.equal(await page.isChecked('#s-score'), true);
   assert.equal(await page.isChecked('#s-status'), false);
+  assert.equal(await page.inputValue('#s-photos'), '5');
+  assert.equal(await page.isChecked('#s-board'), true);
   await page.uncheck('#s-score');
+  await page.fill('#s-photos', '8');
+  await page.uncheck('#s-board');
   await page.check('#s-status');
   await page.uncheck('#s-open');
   await page.locator('#settings').getByRole('button', { name: 'Save' }).click();
   await page.getByText('Saved.').waitFor();
-  assert.deepEqual(rows('select claims_open, rider_sees_score, rider_sees_status from settings')[0],
-    { claims_open: 0, rider_sees_score: 0, rider_sees_status: 1 });
+  assert.deepEqual(rows('select claims_open, rider_sees_score, rider_sees_status, max_ref_photos, public_leaderboard from settings')[0],
+    { claims_open: 0, rider_sees_score: 0, rider_sees_status: 1, max_ref_photos: 8, public_leaderboard: 0 });
 
   await page.fill('#s-max', '11');
   await page.locator('#settings').getByRole('button', { name: 'Save' }).click();

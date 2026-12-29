@@ -103,8 +103,8 @@ export const ROUTES: Route[] = [
   { method: 'POST', path: '/api/staff/admin/candidates/<id>/decide', role: 'admin', handler: scout.decideCandidate },
 
   { method: 'GET', path: '/api/staff/scout/session', role: 'scouter', handler: scout.scoutSession },
-  { method: 'PUT', path: '/api/staff/scout/photo/<CODE>/<client_id>.<ext>', role: 'scouter', handler: scout.scoutUpload },
-  { method: 'POST', path: '/api/staff/scout/submit', role: 'scouter', handler: scout.scoutSubmit },
+  { method: 'PUT', path: '/api/staff/scout/photo/<CODE>/<client_id>.<ext>', role: 'scouter_or_admin', handler: scout.scoutUpload },
+  { method: 'POST', path: '/api/staff/scout/submit', role: 'scouter_or_admin', handler: scout.scoutSubmit },
   { method: 'GET', path: '/api/staff/scout/leaderboard', role: 'scouter_or_admin', handler: scout.scoutLeaderboard },
 
   { method: 'POST', path: '/api/dev/login', role: 'dev', handler: devLogin },
