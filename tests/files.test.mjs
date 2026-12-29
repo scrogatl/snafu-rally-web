@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { parseJsonc, checkConfig } from '../scripts/check-config.mjs';
 import { fillConfig, parseEnvFile, nodeTooOld } from '../scripts/deploy-config.mjs';
 import { versionLabel } from '../scripts/deploy.mjs';
+import { parseCoord } from '../web/staff/coords.js';
 
 const root = new URL('..', import.meta.url);
 const text = (path) => readFileSync(new URL(path, root), 'utf8');
@@ -168,4 +169,17 @@ test('files: deploy.env is read without Node flags; an old Node gets a plain mes
   assert.doesNotMatch(text('package.json'), /--env-file/, 'no Node flag that old versions reject');
   assert.match(text('package.json'), /"engines": \{ "node": ">=22\.19" \}/);
   assert.equal(text('.nvmrc').trim(), '24');
+});
+
+test('files: the page coordinate parser agrees with the Worker one (same examples)', () => {
+  const { cases } = JSON.parse(text('tests/shared/coords-cases.json'));
+  for (const [axis, input, want] of cases) {
+    const got = parseCoord(input, axis);
+    if (want === 'bad') assert.ok(Number.isNaN(got), `${axis} ${JSON.stringify(input)} should be refused, got ${got}`);
+    else assert.equal(got, want, `${axis} ${JSON.stringify(input)}`);
+  }
+  // The two copies keep the same rules: same lines once the TypeScript types are taken out.
+  const body = (f) => text(f).split('\n').filter((l) => !l.startsWith('//') && !/^export type /.test(l))
+    .join('\n').replace(/\(v: unknown, axis: Axis\): number \| null/, '(v, axis)').trim();
+  assert.equal(body('web/staff/coords.js'), body('worker/coords.ts'));
 });

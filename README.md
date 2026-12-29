@@ -12,13 +12,14 @@ Cloudflare Access for staff sign-in.
 | Page | Who | What |
 |---|---|---|
 | `/` | Anyone | Landing page: what riders do, the leader board, links to the staff pages. A missing page or a page error comes back here with a message. |
-| `rider.html?t=<token>` | Rider | Bonus list, score, send a photo. No sign-in; the link is the key. |
+| `rider.html?t=<token>` | Rider | Bonus list (with a map link when a bonus has a location), score, send a photo. No sign-in; the link is the key. |
+| `staff/` | Staff | Staff menu: the rally picture and links to the staff pages (Access often brings you back here after sign-in). |
 | `staff/scorer.html` | Scorer | Approve or deny claims (cards or a sortable table), compare with the reference photo, add claims and penalties, print a rider summary. |
 | `staff/activity.html` | Scorer | Claim feed, which riders have opened their link, staff last seen. |
 | `staff/admin.html` | Admin | Event settings, rider CSV import, riders and their links, scouters, delete all. |
-| `staff/bonuses.html` | Admin | Review scouter photos; bonuses, combos and reference photos; bonus and combo import; download reference photos (one, or all as a zip). |
-| `staff/scout.html` | Scouter | Before the rally: bonuses that still need a reference photo; send one; scouter leader board. |
-| `leaderboard.html` | Anyone | Live ranking (can be hidden until results are announced). |
+| `staff/bonuses.html` | Admin | Pick each bonus's reference photo from its photo pool; bonuses (with an optional location), combos and reference photos; bonus and combo import; upload many bonus photos at once (named by bonus code); download reference photos (one, or all as a zip). |
+| `staff/scout.html` | Scouter | Before the rally: send photos of each bonus into its photo pool (up to a set number per bonus), see the pool, map link; scouter leader board. |
+| `leaderboard.html` | Anyone | Live ranking (the admin can make it staff only; separate from riders seeing their own score). |
 
 There are no secrets in this app. The Worker reaches the database and bucket through bindings, and
 staff sign-in tokens are checked against Cloudflare's public keys. The production database id,

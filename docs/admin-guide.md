@@ -27,7 +27,7 @@ Contents:
 | **Rider** | Nothing. A personal link opens their page. | `rider.html` | Send a photo for each bonus, see what they sent and (if you allow it) their score. |
 | **Scorer** | Their email (a code is emailed to them) | Review, Activity, Leader board | Approve or deny claims, add claims for riders, print rider summaries. |
 | **Admin** | Their email (a code is emailed to them) | Everything a scorer uses, plus Admin and Bonuses | Set up the event, riders, bonuses, combos, scouters and reference photos. |
-| **Scouter** | Their email (a code is emailed to them) | Scout | Before the rally: send reference photos for bonuses that still need one. |
+| **Scouter** | Their email (a code is emailed to them) | Scout | Before the rally: send photos of each bonus for you to pick the reference photo from. |
 
 Pages (add them to the end of the site address, for example `https://app.snafurally.com/staff/admin.html`).
 The home page, `https://app.snafurally.com/`, shows the rally picture, tells riders to use their
@@ -35,6 +35,7 @@ personal link, and links to the leader board and every staff page:
 
 | Page | Who | What it is for |
 |---|---|---|
+| `staff/` | All staff | The staff menu: the rally picture and links to the staff pages below |
 | `staff/admin.html` | Admins | Event settings, riders and their links, scouters, deleting data |
 | `staff/bonuses.html` | Admins | Bonuses, combos, reference photos, scouter photos to review |
 | `staff/scorer.html` | Scorers and admins | Reviewing claims (the **Review** link) |
@@ -84,11 +85,17 @@ Open **Admin** and fill in the **Event** card, then **Save**:
 - **Attempts allowed per bonus**: how many times a rider may send the same bonus (1 to 10, normally 3).
   A denied attempt still counts. When a rider runs out, their page tells them to see rally staff, and a
   scorer can add the claim for them (section 7).
+- **Photos per bonus (scouter photo pool)**: the most photos one bonus can hold for you to choose its
+  reference photo from (1 to 20, normally 5). Waiting photos and the approved one count; rejected
+  photos do not (section 5).
 - **Claims open**: untick it to stop all rider submissions (for example at the finish time). Scorers can
   still review and add claims.
+- **Public leader board**: untick to hide the leader board from the public and from riders (the link
+  disappears from the landing page and the rider page). Scorers and admins still see it from their
+  menu. This is separate from the rider's own score below.
 - **Rider page shows**:
-  - **Score**: untick to hide each rider's score from them. This also hides the public leader board
-    (scorers still see it). Useful if you announce results at a banquet.
+  - **Score**: untick to hide each rider's own score from them. It does not change the leader board
+    setting above. Untick both if you announce results at a banquet.
   - **Approved / denied and deny reasons**: untick to hide results from riders. They then see every
     bonus they sent as "Received", with no reasons. The server does the hiding, so riders cannot get
     around it.
@@ -107,6 +114,15 @@ Open **Bonuses** (in the menu bar, admins only).
 - **Order**: the order bonuses appear on the rider page (optional).
 - **Description**: what the rider has to photograph. Riders read this, so be specific
   ("Photo of the water wheel with your rally flag").
+- **Latitude and longitude** (optional): where the bonus is. Enter both or neither. Either way of
+  writing them works:
+  - decimal degrees: `31.99015` and `-81.0854` (south and west are negative),
+  - degrees and minutes, as GPS units and rally books write them: `N31° 59.409'` and `W081° 05.123'`
+    (the ° and ' marks may be left out: `N31 59.409`; the letter may also come last),
+  - degrees, minutes and seconds: `N31° 59' 24.5"`.
+
+  They are saved as decimal degrees, so the edit form shows `31.99015` afterwards. Riders, scouters and
+  scorers then get an **Open in Maps** link on the bonus.
 
 ### Import from a spreadsheet (fastest)
 1. In Google Sheets, open the bonus tab and use File -> Download -> Comma-separated values (.csv).
@@ -115,8 +131,11 @@ Open **Bonuses** (in the menu bar, admins only).
    the sheet and choose the file again.
 4. When it says "N rows look good", tap **Import**.
 
-Columns it understands: `Bonus ID` (or `code`), `POINTS`, `Name`, `Description`. Importing again
-updates bonuses with the same code and adds new ones; it does not delete any.
+Columns it understands: `Bonus ID` (or `code`), `POINTS`, `Name`, `Description`, `Latitude` (or
+`lat`), `Longitude` (or `lon`, `lng`), written either way shown above. Only `Bonus ID` and `POINTS` are required: Name, Description and
+the location may be blank, or the columns left out. Importing again updates bonuses with the same code
+and adds new ones; it does not delete any. A blank Name, Description or location cell **keeps** what the
+bonus already has (to clear one, use **Edit** on the bonus).
 
 **Import bonuses before combos.**
 
@@ -141,14 +160,27 @@ cannot be deleted (the page says so); delete its claims first if you really mean
 ## 5. Before the rally: reference photos and scouters
 
 A **reference photo** shows what a bonus should look like. Riders can tap **Show reference photo** on
-the bonus, and scorers see it next to the rider's photo when reviewing. A reference photo in use can be
-opened by anyone who has its link, so do not use photos of people.
+the bonus, and scorers see it next to the rider's photo when reviewing. Riders only ever see the one
+photo you approved, and nothing until you approve one. A reference photo in use can be opened by anyone
+who has its link, so do not use photos of people.
 
-There are two ways to get them.
+Each bonus has a **photo pool**: the photos sent for it, for you to pick the best from. The pool holds
+up to **Photos per bonus** photos (Admin -> Event, normally 5): the waiting ones plus the approved one.
+Rejecting a photo takes it out of the pool and makes room for another.
+
+There are three ways to fill it.
 
 ### Add one yourself
-Bonuses tab -> **Edit** -> choose a file under **Reference photo** -> **Save**. To take one away, tick
-**Remove the reference photo**.
+Bonuses tab -> **Edit** -> choose a file under **Reference photo** -> **Save**. This sets the reference
+photo straight away. To take one away, tick **Remove the reference photo**.
+
+### Upload many photos at once
+Bonuses page -> **Import** tab -> **Bonus photos, many at once**. Name each file starting with its bonus
+code, for example `ABCD.jpg`, `abcd-2.jpg` or `ABC1 front.jpg` (capitals do not matter). Choose them
+all; the page lists which bonus each file goes to and skips files whose name does not start with a
+bonus code (or that are for a combo or a penalty). Tap **Send to the pool**. The photos go into the
+pools like scouter photos: **none is approved by itself**. Pick them under **Photos to review**. If a
+pool is full, that file is listed with the reason.
 
 ### Let scouters collect them
 Scouters are volunteers who ride out before the rally and photograph each bonus.
@@ -158,28 +190,34 @@ does not email them: adding them only puts them on the list, so send them a mess
 - open `staff/scout.html` **on the phone they will take photos with**,
 - sign in with the same email you added (Cloudflare emails them a code to type in; with another
   email they get in but see "not on the scouter list"),
-- the **Needed** tab lists bonuses that still need a photo; tap one, take the photo, add a note if it
-  helps (where they stood, what to look for), and tap **Send photo**,
+- the **Needed** tab lists bonuses that still need a reference photo; tap one, take the photo, add a
+  note if it helps (where they stood, what to look for), and tap **Send photo**. They may send more
+  than one photo for a bonus, and may send a better one for a bonus that is already **Done**, until its
+  pool is full,
 - with no signal, the photo stays on screen; tap Send again once back in coverage.
 
-Scouters only see the scout page. They cannot see riders, claims, or other scouters' photos. Their
-photos stay private until you approve one.
+Scouters only see the scout page. On each bonus they see every photo in its pool, with the sender's
+name (photos you uploaded show as "Rally admin"), and the reason for their own rejected photos. They
+never see riders, claims, emails, or other scouters' rejected photos. Photos stay private (staff only)
+until you approve one.
 
-**Review their photos:** Bonuses page -> **Photos to review** (the number in brackets is how many are
-waiting). Each card shows the scouter's photo next to the current reference photo (or "None yet").
-- **Approve** makes it the bonus's reference photo. The bonus then shows as Done on every scouter's
-  page (within about 30 seconds), and any other waiting photos for that bonus close themselves. If the
-  bonus already has a photo, you are asked before it is replaced.
-- **Reject** needs a reason, which the scouter sees ("Too dark - stand closer to the sign"). They can
-  then send another.
-- Several photos for the same bonus are grouped together, so you can pick the best one.
+**Review the photos:** Bonuses page -> **Photos to review** (the number in brackets is how many are
+waiting). Photos are grouped by bonus; bonuses that still need a reference photo come first. Each card
+shows the photo next to the current reference photo (or "None yet").
+- **Approve** makes it the bonus's reference photo, the one riders and scorers see. The bonus then
+  shows as Done on every scouter's page (within about 30 seconds). The other photos **stay in the
+  pool**, so you can change your mind: approve another one later, and the one it replaces goes back
+  into the pool. If the bonus already has a photo, you are asked before it is replaced.
+- **Reject** needs a reason, which the scouter sees ("Too dark - stand closer to the sign"). It takes
+  the photo out of the pool.
 - Tick **Show decided photos** to see past decisions.
 
 The page refreshes itself every 30 seconds (not while you are typing a reason), or tap **Refresh**.
 
 **Track progress:** the line under the Bonuses heading says how many bonuses have a reference photo.
-On the Bonuses tab, the **Photo status** column says Approved, *n* waiting, Needed, or not needed (combos
-and penalties never need one). Tick **Needs a photo only** to see what is left.
+On the Bonuses tab, the **Photo status** column says Approved (and how many more are waiting), *n*
+waiting, Needed, or not needed (combos and penalties never need one). Tick **Needs a photo only** to see
+what is left.
 
 **Scouter leader board:** scouters have their own leader board on the scout page: one point per photo
 you approved. The Scouters card on the admin page shows the same counts, plus each scouter's last
@@ -265,7 +303,7 @@ optional note and photo.
   riders who never opened their link (worth a phone call before the start). **Claim activity** is the
   full feed of submissions and decisions. **Staff** shows when each scorer and admin was last seen.
 - **Leader board** (`leaderboard.html`): open to anyone, refreshes every 30 seconds. Hidden from the
-  public if you turned off "Score" in the Event card.
+  public if you turned off **Public leader board** in the Event card (scorers and admins still see it).
 
 ---
 
@@ -274,7 +312,7 @@ optional note and photo.
 1. Untick **Claims open** at the finish time (Admin -> Event -> Save).
 2. Clear the **Pending** tab so every claim is decided.
 3. Add any late penalties with **Add claim**.
-4. If you hid scores or results, tick them back on when you announce.
+4. If you hid scores, results or the public leader board, tick them back on when you announce.
 5. Print a **Rider summary** for each rider: Review -> **Rider summary** -> pick the rider -> **Print**. It
    lists every claim in the order sent with its result, the combos that counted, the score, and lines to
    sign. If anything is still pending, the sheet says the score may change.
@@ -315,7 +353,7 @@ Pending and denied claims never count. A bonus counts once, however many times i
 | "Your sign-in has expired" | Reload the page and sign in again (sessions last a week). |
 | "Not on the scorer list" | An admin adds them on Admin -> Scorers and admins, spelled exactly as they type it (section 2). |
 | "Not on the scouter list" | Add them on Admin -> Scouters, spelled exactly as they type it. |
-| A scouter sent a photo for a bonus that is already done | The app refuses it and tells them. Nothing to do. |
+| A scouter cannot send a photo: "the most allowed" | That bonus's photo pool is full. Reject the photos you do not want (or raise **Photos per bonus** on the Admin page), and they can send again. |
 | The admin or Bonuses page says it is for admins only | You are a scorer, not an admin. Another admin can tap **Make admin** for you (section 2). |
 | A bonus cannot be deleted | Riders have claimed it. That is on purpose, so scores are not lost. |
 | Everything stops working during the rally | On the Workers Free plan a busy day can hit a daily limit, and the app stops until midnight UTC. Switch the account to Workers Paid for the rally month (section 13). |

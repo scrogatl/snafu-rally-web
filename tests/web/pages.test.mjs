@@ -35,10 +35,18 @@ test('leader board: public table; a scorer gets the nav; hidden -> info and no t
   await scorer.page.locator('nav.nav').waitFor();
   assert.deepEqual(await navLinks(scorer.page), ['Review', 'Activity', 'Leader board']);
 
-  // Hidden by the admin: the public gets a plain message and no table; scorers still see it
+  // Hidden by the admin: the public gets a plain message and no table; scorers still see it.
+  // Riders still see their own score: the two switches are separate.
   await api('/api/staff/settings', { as: ADMIN, method: 'PUT', body: {
-    event_name: 'SNAFU Rally', max_attempts: 3, claims_open: true, rider_sees_score: false, rider_sees_status: true } });
+    event_name: 'SNAFU Rally', max_attempts: 3, claims_open: true, rider_sees_score: true, rider_sees_status: true,
+    public_leaderboard: false } });
   const hidden = await newPage();
+  await hidden.page.goto('/');
+  await hidden.page.locator('#board-link').waitFor({ state: 'hidden' });
+  // The rider still sees the score card, without the leader board link
+  await hidden.page.goto(riderUrl());
+  await hidden.page.locator('#score-card').waitFor();
+  assert.equal(await hidden.page.isVisible('#board-link'), false);
   await hidden.page.goto('/leaderboard.html');
   await hidden.page.getByText('The leader board is hidden until the results are announced.').waitFor();
   assert.equal(await hidden.page.isVisible('#board'), false);

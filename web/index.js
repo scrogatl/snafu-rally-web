@@ -19,6 +19,9 @@ if (code !== null) {
   history.replaceState(null, '', location.pathname);
 }
 
+// The leader board button goes away while the board is not public (staff reach it from their pages).
+api('/api/public/leaderboard').catch((e) => { if (e.hidden) $('#board-link').hidden = true; });
+
 if (isLocalDev()) {
   $('#dev').hidden = false;
   const show = async () => {

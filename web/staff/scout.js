@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Page script for scout.html (kept out of the page: the CSP allows same-origin script files only).
 import { $, esc, api, fmtTime, errorText, isNetworkError, showMessage, shrinkImage, newId, currentStaff,
-         notOnList, navBar, wireSignOut, remember, keep, SIGNED_OUT } from '../lib.js';
+         notOnList, navBar, wireSignOut, remember, keep, locationHtml, SIGNED_OUT } from '../lib.js';
 const app = $('#app');
 
 let session = null;
@@ -11,7 +11,7 @@ let stopped = false;     // the sign-in expired: no more auto-refresh
 let tab = remember('scout_tab', 'needed');
 if (!['needed', 'done', 'board'].includes(tab)) tab = 'needed';
 
-const STATUS = { pending: 'Waiting for review', approved: 'Approved', rejected: 'Rejected', closed: 'Not needed' };
+const STATUS = { pending: 'Waiting for review', approved: 'Approved - the reference photo', rejected: 'Rejected', closed: 'Not needed' };
 const STATUS_CLASS = { pending: 'pending', approved: 'approved', rejected: 'denied', closed: 'received' };
 
 async function start() {
@@ -67,13 +67,15 @@ async function loadBoard() {
     || '<tr><td colspan="4" class="muted">No scouters yet.</td></tr>';
 }
 
-const latestMine = (b) => b.mine[0] || null;
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const latestMine = (b) => b.photos.find((p) => p.mine) || null;
 function badgeFor(b) {
-  if (b.done) return ['received', 'Done'];
+  if (b.done) return ['received', b.full ? 'Done - full' : 'Done'];
+  if (b.full) return ['received', 'Full - waiting for the admin'];
   const mine = latestMine(b);
   if (mine?.status === 'pending') return ['pending', 'Your photo is waiting for review'];
   if (mine?.status === 'rejected') return ['denied', 'Rejected - send another'];
-  if (b.waiting) return ['pending', `${b.waiting} photo${b.waiting === 1 ? '' : 's'} from other scouters waiting`];
+  if (b.waiting) return ['pending', `${plural(b.waiting, 'photo')} waiting`];
   return ['', ''];
 }
 
@@ -104,13 +106,19 @@ function renderList() {
   }).join('') || `<li class="muted" style="padding:12px 4px">${empty}</li>`;
 }
 
-function renderHistory(b) {
-  $('#b-history').hidden = !b.mine.length;
-  $('#b-history-list').innerHTML = b.mine.map((m) => `<li class="history-item">
+// Every photo for this bonus: the approved one first, then the waiting ones from everyone, and this
+// scouter's own rejected ones (with the reason).
+function renderPhotos(b) {
+  $('#b-history').hidden = !b.photos.length;
+  $('#b-pool-line').textContent = `${b.in_pool} of ${session.max_photos} photos for this bonus so far.`;
+  $('#b-history-list').innerHTML = b.photos.map((m) => {
+    const who = m.mine ? 'you' : m.sender;
+    return `<li class="history-item">
       <div><span class="badge ${STATUS_CLASS[m.status] || ''}">${esc(STATUS[m.status] || m.status)}</span>
-        <span class="muted">sent ${esc(fmtTime(m.submitted_at))}</span>
+        <span class="muted">from ${esc(who)}, sent ${esc(fmtTime(m.submitted_at))}</span>
         ${m.reason && (m.status === 'rejected' || m.status === 'closed') ? `<br>Reason: ${esc(m.reason)}` : ''}</div>
-      ${m.photo_url ? `<img class="photo-preview" src="${esc(m.photo_url)}" alt="Your photo for ${esc(b.code)}" loading="lazy">` : ''}</li>`).join('');
+      ${m.photo_url ? `<img class="photo-preview" src="${esc(m.photo_url)}" alt="Photo for ${esc(b.code)} from ${esc(who)}" loading="lazy">` : ''}</li>`;
+  }).join('');
 }
 
 function openBonus(code, keepDraft = false) {
@@ -127,17 +135,19 @@ function openBonus(code, keepDraft = false) {
   $('#b-name').textContent = b.name || '';
   $('#b-meta').textContent = `${b.points} pts`;
   $('#b-desc').textContent = b.description || '';
+  $('#b-loc').innerHTML = locationHtml(b.lat, b.lon);
+  $('#b-loc').hidden = b.lat === null || b.lat === undefined;
   const ref = $('#b-ref');
   ref.hidden = !b.done;
   if (b.done) ref.src = b.ref_photo; else ref.removeAttribute('src');
-  renderHistory(b);
+  renderPhotos(b);
 
-  let blocked = '';
-  if (b.done) blocked = 'This bonus already has a reference photo.';
-  else if (latestMine(b)?.status === 'pending') blocked = 'Your photo is waiting for review.';
-  showMessage($('#b-blocked'), blocked, b.done ? 'ok' : 'warn');
-  $('#photo-form').hidden = !!blocked;
-  if (blocked) draft = null;
+  // Full: no more photos. Done but not full: more are welcome (the admin may pick a better one).
+  const full = b.full ? `This bonus has ${plural(session.max_photos, 'photo')}, the most allowed. Thanks - pick another one.` : '';
+  const note = full || (b.done ? 'This bonus has a reference photo. You can still send a better one.' : '');
+  showMessage($('#b-blocked'), note, b.full ? 'warn' : 'ok');
+  $('#photo-form').hidden = !!full;
+  if (full) draft = null;
 
   $('#list-view').hidden = true;
   $('#bonus-view').hidden = false;
@@ -205,8 +215,8 @@ async function send(ev) {
     showMessage($('#page-msg'), `Sent: ${code}. An admin will review it.`, 'ok');
     window.scrollTo(0, 0);
   } catch (e) {
-    if (/already has an approved reference photo/.test(e?.message || '')) {
-      // Another scouter got there first: nothing to retry
+    if (/the most allowed/.test(e?.message || '')) {
+      // Other scouters filled the bonus first: nothing to retry
       backToList();
       await load();
       showMessage($('#page-msg'), e.message, 'warn');

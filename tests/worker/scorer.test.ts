@@ -124,6 +124,7 @@ describe('lists, summary, activity', () => {
     expect(bonuses.find((b: any) => b.code === 'ABCD')).toMatchObject({ is_combo: false, needs_photo: true, waiting: 0, ref_photo_url: null });
     expect((await callJson('/api/staff/settings', { as: SCORER })).data).toEqual({
       event_name: 'SNAFU Rally', max_attempts: 3, claims_open: true, rider_sees_score: true, rider_sees_status: true,
+      max_ref_photos: 5, public_leaderboard: true,
     });
   });
 

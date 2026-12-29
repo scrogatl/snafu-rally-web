@@ -3,7 +3,7 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  useServer, reset, newPage, api, rows, riderUrl, riderClaim, decide, photo, bigJpeg,
+  useServer, reset, newPage, api, rows, riderUrl, riderClaim, decide, photo, bigJpeg, scoutClaim,
   TOKEN1, TOKEN2, ADMIN, SCORER, PNG, PNG2,
 } from './harness.mjs';
 
@@ -293,6 +293,27 @@ test('rider: reference photo on tap; a failed load says so and can be tried agai
   assert.equal(await page.isVisible('#c-ref-msg'), false);
   await page.getByRole('button', { name: 'Hide reference photo' }).click();
   assert.equal(await page.isVisible('#c-ref-img'), false);
+  assert.deepEqual(errors, []);
+});
+
+test('rider: a map link for a bonus with a location; only an approved photo shows, never a waiting one', async () => {
+  const waiting = await scoutClaim('BRDG');
+  const { page, errors } = await newPage();
+  await page.goto(riderUrl());
+  await openBonus(page, 'ABCD');
+  const link = page.locator('#c-loc a');
+  assert.equal(await link.textContent(), 'Open in Maps');
+  assert.equal(await link.getAttribute('href'), 'https://www.google.com/maps/search/?api=1&query=44.2601,-72.5754');
+  assert.equal(await link.getAttribute('target'), '_blank');
+  await page.click('#back');
+  await openBonus(page, 'BRDG');
+  assert.equal(await page.isVisible('#c-loc'), false, 'no location, no link');
+  assert.equal(await page.isVisible('#c-ref'), false, 'a waiting scouter photo is not a reference photo');
+  await api(`/api/staff/admin/candidates/${waiting}/decide`, { as: ADMIN, body: { approve: true } });
+  await page.reload();
+  await openBonus(page, 'BRDG');
+  await page.getByRole('button', { name: 'Show reference photo' }).click();
+  await page.waitForFunction(() => document.querySelector('#c-ref-img').naturalWidth > 0);
   assert.deepEqual(errors, []);
 });
 

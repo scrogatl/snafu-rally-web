@@ -58,7 +58,11 @@ async function staffPage(req: Request, env: Env, url: URL): Promise<Response> {
       headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', ...PAGE_HEADERS },
     });
   }
-  const res = pageOrSplash(req, await env.ASSETS.fetch(req));
+  // The bare staff address (where Access often sends people back to) shows the staff menu.
+  const asset = url.pathname === '/staff' || url.pathname === '/staff/'
+    ? new Request(new URL('/staff/index.html', url), req)
+    : req;
+  const res = pageOrSplash(req, await env.ASSETS.fetch(asset));
   return res.status === 302 ? res : withHeaders(res, { ...PAGE_HEADERS, 'Cache-Control': 'no-store' });
 }
 

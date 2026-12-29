@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Page script for rider.html (kept out of the page: the CSP allows same-origin script files only).
-import { $, esc, fmtTime, api, errorText, isNetworkError, showMessage, shrinkImage, sha256Hex, newId } from './lib.js';
+import { $, esc, fmtTime, api, errorText, isNetworkError, showMessage, shrinkImage, sha256Hex, newId, locationHtml } from './lib.js';
 
 // Token comes from the personal link (?t=...). It stays in the address on purpose, so a bookmark
 // or Home Screen shortcut keeps working. Remembered too, in case the page is opened without it.
@@ -98,6 +98,7 @@ function renderScore() {
   if (pending) parts.push(`${pending} waiting for review`);
   if (s.worst_penalty) parts.push(`includes a ${-s.worst_penalty}% penalty`);
   $('#score-line').textContent = parts.join(' - ');
+  $('#board-link').hidden = !session.shows_leaderboard;
   $('#score-card').hidden = false;
 }
 
@@ -208,6 +209,8 @@ function openClaim(code) {
   $('#c-meta').textContent = `${current.points} pts` +
     (current.attempts ? ` - ${current.attempts} of ${session.max_attempts} attempts used` : '');
   $('#c-desc').textContent = current.description || '';
+  $('#c-loc').innerHTML = locationHtml(current.lat, current.lon);
+  $('#c-loc').hidden = current.lat === null || current.lat === undefined;
   $('#c-ref').hidden = !current.ref_photo;
   renderHistory();
   $('#photo-label').innerHTML = current.is_combo

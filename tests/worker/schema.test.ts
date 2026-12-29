@@ -17,7 +17,11 @@ describe('tables', () => {
     const s = await one('select * from settings');
     expect(s).toEqual({
       id: 1, event_name: 'SNAFU Rally', max_attempts: 3, claims_open: 1, rider_sees_score: 1, rider_sees_status: 1,
+      max_ref_photos: 5, public_leaderboard: 1,
     });
+    await expect(exec('update settings set max_ref_photos = 0')).rejects.toThrow(/CHECK/);
+    await expect(exec('update settings set max_ref_photos = 21')).rejects.toThrow(/CHECK/);
+    await expect(exec('update settings set public_leaderboard = 2')).rejects.toThrow(/CHECK/);
     await expect(exec('insert into settings (id) values (2)')).rejects.toThrow(/CHECK/);
   });
 
@@ -96,7 +100,7 @@ describe('tables', () => {
     await addClaim(TOKEN2, 'ABCD', 'pending', { sha }); // another rider is fine
   });
 
-  it('allows one pending scouter photo per scouter and bonus', async () => {
+  it('allows several waiting scouter photos per scouter and bonus', async () => {
     const ins = () =>
       exec(
         `insert into ref_candidates (id, client_id, bonus_code, photo_path, submitted_by)
@@ -105,7 +109,14 @@ describe('tables', () => {
         uuid(),
       );
     await ins();
-    await expect(ins()).rejects.toThrow(/UNIQUE/);
+    await ins();
+    expect((await one<any>('select count(*) as n from ref_candidates'))!.n).toBe(2);
+  });
+
+  it('checks a bonus location', async () => {
+    await exec("update bonuses set lat = 44.25, lon = -72.5 where code = 'ABCD'");
+    await expect(exec("update bonuses set lat = 91 where code = 'ABCD'")).rejects.toThrow(/CHECK/);
+    await expect(exec("update bonuses set lon = -180.5 where code = 'ABCD'")).rejects.toThrow(/CHECK/);
   });
 });
 
@@ -224,18 +235,14 @@ describe('reference photo trigger', () => {
   };
   const status = async (id: string) => (await one<any>('select status, reason, decided_by from ref_candidates where id = ?', id))!;
 
-  it('closes pending and old approved candidates when a new photo is set', async () => {
+  it('a new photo puts the old approved candidate back in the pool and leaves the rest alone', async () => {
     const old = await cand('approved', 'a@example.com', 'bonus/ABCD/old.jpg');
     await exec("update bonuses set ref_photo_path = 'bonus/ABCD/old.jpg' where code = 'ABCD'");
     const p1 = await cand('pending', 'b@example.com');
-    const p2 = await cand('pending', 'c@example.com');
     const rejected = await cand('rejected', 'd@example.com');
     await exec("update bonuses set ref_photo_path = 'bonus/ABCD/new.jpg', updated_by = ? where code = 'ABCD'", ADMIN);
-    expect(await status(old)).toMatchObject({ status: 'closed', decided_by: ADMIN });
-    expect(await status(p1)).toMatchObject({
-      status: 'closed', reason: 'Another photo was chosen as the reference photo.', decided_by: ADMIN,
-    });
-    expect((await status(p2)).status).toBe('closed');
+    expect(await status(old)).toMatchObject({ status: 'pending', reason: null, decided_by: null });
+    expect(await status(p1)).toMatchObject({ status: 'pending', reason: null });
     expect((await status(rejected)).status).toBe('rejected');
   });
 
@@ -245,12 +252,12 @@ describe('reference photo trigger', () => {
     expect(await status(won)).toMatchObject({ status: 'approved' });
   });
 
-  it('removing the photo closes the approved candidate but leaves pending ones pending', async () => {
+  it('removing the photo puts the approved candidate back in the pool and leaves pending ones pending', async () => {
     const won = await cand('approved', 'a@example.com', 'bonus/ABCD/won.jpg');
     await exec("update bonuses set ref_photo_path = 'bonus/ABCD/won.jpg' where code = 'ABCD'");
     const p = await cand('pending', 'b@example.com');
     await exec("update bonuses set ref_photo_path = null where code = 'ABCD'");
-    expect(await status(won)).toMatchObject({ status: 'closed', decided_by: 'system' });
+    expect(await status(won)).toMatchObject({ status: 'pending', decided_by: null });
     expect((await status(p)).status).toBe('pending');
   });
 

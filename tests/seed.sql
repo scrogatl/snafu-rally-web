@@ -7,10 +7,10 @@ insert or ignore into scouters (email, name) values ('scout@example.com', 'Sam S
 insert or ignore into riders (rider_number, name, email, token) values
   (1, 'Ada Rider', null, '11111111-1111-4111-8111-111111111111'),
   (2, 'Bo Rider', null, '22222222-2222-4222-8222-222222222222');
-insert or ignore into bonuses (code, name, points, description, sort_order) values
-  ('ABCD', 'Old mill', 100, 'Photo of the mill wheel with your flag.', 1),
-  ('BRDG', 'Covered bridge', 150, 'Bridge sign in the photo.', 2),
-  ('LAKE', 'Lake view', 200, 'From the overlook.', 3),
-  ('CMB1', 'Mill and bridge combo', 300, 'Both ABCD and BRDG approved.', 4),
-  ('LATE', 'Late arrival', -10, 'Penalty: 10 percent off.', 5);
+insert or ignore into bonuses (code, name, points, description, sort_order, lat, lon) values
+  ('ABCD', 'Old mill', 100, 'Photo of the mill wheel with your flag.', 1, 44.2601, -72.5754),
+  ('BRDG', 'Covered bridge', 150, 'Bridge sign in the photo.', 2, null, null),
+  ('LAKE', 'Lake view', 200, 'From the overlook.', 3, null, null),
+  ('CMB1', 'Mill and bridge combo', 300, 'Both ABCD and BRDG approved.', 4, null, null),
+  ('LATE', 'Late arrival', -10, 'Penalty: 10 percent off.', 5, null, null);
 insert or ignore into combo_members (combo_code, member_code) values ('CMB1', 'ABCD'), ('CMB1', 'BRDG');

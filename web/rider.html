@@ -18,9 +18,10 @@
   <div id="score-card" class="card score-card" hidden>
     <div class="score-total"><span id="score-total">0</span> <span class="muted">pts</span></div>
     <p class="muted" id="score-line"></p>
-    <!-- Only inside the score card, so it shows only when riders may see scores. A new tab: a link saved
-         to the Home Screen may open with no back button. noreferrer: the address holds the token. -->
-    <a class="board-link" href="leaderboard.html" target="_blank" rel="noopener noreferrer">Leader board</a>
+    <!-- Only inside the score card, so it shows only when riders may see scores, and hidden while the
+         board is not public. A new tab: a link saved to the Home Screen may open with no back button.
+         noreferrer: the address holds the token. -->
+    <a class="board-link" id="board-link" href="leaderboard.html" target="_blank" rel="noopener noreferrer">Leader board</a>
   </div>
   <div id="msg" class="msg" hidden></div>
 
@@ -48,6 +49,7 @@
         <h2><span class="bonus-code" id="c-code"></span> <span id="c-name"></span></h2>
         <p class="muted" id="c-meta"></p>
         <p id="c-desc"></p>
+        <p id="c-loc" hidden></p>
       </div>
       <div id="c-ref" class="stack" hidden>
         <button type="button" class="secondary" id="c-ref-btn">Show reference photo</button>

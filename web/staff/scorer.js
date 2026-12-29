@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Page script for scorer.html (kept out of the page: the CSP allows same-origin script files only).
 import { $, esc, api, fmtTime, errorText, showMessage, currentStaff, notOnList, SIGNED_OUT,
-         navBar, wireSignOut, shrinkImage, newId, sortableTable, remember, keep } from '../lib.js';
+         navBar, wireSignOut, shrinkImage, newId, sortableTable, remember, keep, locationHtml } from '../lib.js';
 
 const app = $('#app');
 let tab = 'pending';
@@ -204,6 +204,8 @@ function openClaimDialog(id) {
         <span class="muted">- submitted ${esc(fmtTime(c.submitted_at))} by ${esc(c.submitted_by)}
         ${c.taken_at ? `- photo file time ${esc(fmtTime(c.taken_at))}` : ''}</span></p>
       ${c.note ? `<p>Note: ${esc(c.note)}</p>` : ''}
+      ${(() => { const b = bonuses.find((x) => x.code === c.bonus_code); const loc = b ? locationHtml(b.lat, b.lon) : '';
+        return loc ? `<p>Bonus location: ${loc}</p>` : ''; })()}
       <div class="compare-photos">
         ${figure('Submitted photo', c.url, c.bonus_is_combo ? 'Combo - no photo needed' : 'No photo')}
         ${figure('Reference photo', c.refUrl, 'No reference photo for this bonus. An admin can add one.')}

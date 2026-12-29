@@ -27,11 +27,13 @@ describe('session', () => {
     const s = await session();
     expect(s).toMatchObject({
       event_name: 'SNAFU Rally', claims_open: true, max_attempts: 3, shows_score: true, shows_status: true,
+      shows_leaderboard: true,
       rider: { number: 1, name: 'Rider One' },
       score: { total: 0, base_points: 0, worst_penalty: null, bonuses_counted: 0 },
     });
     expect(s.bonuses.map((b: any) => b.code)).toEqual(['ABCD', 'WXYZ', 'ARSN', 'ABC1']);
     expect(bonus(s, 'ARSN')).toMatchObject({ is_combo: true, attempts: 0, status: null, counted: false, history: [] });
+    expect(bonus(s, 'ABCD')).toMatchObject({ lat: null, lon: null, ref_photo: null });
     expect(JSON.stringify(s)).not.toMatch(/LAT1|@example\.com|22222222/);
     expect(s.server_time).toMatch(/^\d{4}-/);
   });
@@ -268,12 +270,19 @@ describe('public', () => {
     ]);
   });
 
-  it('hides the leader board when the score is hidden, but not from scorers', async () => {
-    await setSettings({ rider_sees_score: 0 });
+  it('hides the public leader board when it is switched off, but not from scorers', async () => {
+    await setSettings({ public_leaderboard: 0 });
     expect(await callJson('/api/public/leaderboard')).toEqual({
       status: 403, data: { error: 'The leader board is hidden until the results are announced.', hidden: true },
     });
     expect((await callJson('/api/staff/leaderboard', { as: SCORER })).data.rows).toHaveLength(2);
+    // Riders still see their own score: the two settings are separate.
+    expect(await session()).toMatchObject({ shows_score: true, shows_leaderboard: false });
+  });
+
+  it('hiding the rider score leaves the public leader board as it is', async () => {
+    await setSettings({ rider_sees_score: 0 });
+    expect((await callJson('/api/public/leaderboard')).status).toBe(200);
   });
 
   it('serves only reference photos in use', async () => {
